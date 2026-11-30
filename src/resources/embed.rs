@@ -171,7 +171,8 @@ impl<'a> EmbeddedSigningApi<'a> {
     ///
     /// Open it within five minutes; opening spends the token. Mint a fresh
     /// session each time the page opens. At most thirty sessions per signer
-    /// per hour are allowed. Never log the returned URL.
+    /// per hour are allowed. Never log the returned URL. Tokens issued to an
+    /// OAuth application cannot mint embed sessions.
     ///
     /// # Request payload
     /// No body or query parameters.

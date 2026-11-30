@@ -359,3 +359,74 @@ async fn confirmation_compatibility_method_reads_profile_after_confirming_once()
     assert!(signer.has_accepted_terms);
     server.join().unwrap();
 }
+
+#[tokio::test]
+async fn document_cancel_puts_without_body_and_returns_the_kept_document() {
+    let (client, server) = mock(json!({
+        "id":"document", "name":"Contract.pdf", "status":"rejected_by_user", "is_closed":true
+    }));
+    let document = client
+        .with_auth(Auth::ApiKey("sentinel-key".into()))
+        .documents()
+        .cancel("document")
+        .await
+        .unwrap();
+    assert_eq!(document.status.as_str(), "rejected_by_user");
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.url.path(), "/v1/documents/document/cancel");
+    assert_eq!(request.body, serde_json::Value::Null);
+    assert_eq!(request.headers["x-api-key"], "sentinel-key");
+
+    let error = validation_client()
+        .documents()
+        .cancel("../accounts")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Config(_)));
+}
+
+#[tokio::test]
+async fn certificated_renders_send_the_artifact_query_with_a_workspace_credential() {
+    let (client, server) = common::mock_response("image/jpeg", b"thumb".to_vec());
+    let (bytes, content_type) = client
+        .with_auth(Auth::ApiKey("sentinel-key".into()))
+        .documents()
+        .download_certificated_thumbnail("document")
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"thumb");
+    assert_eq!(content_type, "image/jpeg");
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.url.path(), "/v1/documents/document/thumbnail");
+    assert_eq!(request.url.query(), Some("artifact=certificated"));
+    assert_eq!(request.headers["x-api-key"], "sentinel-key");
+
+    let (client, server) = common::mock_response("image/jpeg", b"page".to_vec());
+    client
+        .with_auth(Auth::ApiKey("sentinel-key".into()))
+        .documents()
+        .download_certificated_page("document", "page")
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(
+        request.url.path(),
+        "/v1/documents/document/pages/page/download"
+    );
+    assert_eq!(request.url.query(), Some("artifact=certificated"));
+
+    let signer = validation_client().with_auth(Auth::AccessCode("sentinel-code".into()));
+    let thumbnail = signer
+        .documents()
+        .download_certificated_thumbnail("document")
+        .await;
+    assert!(matches!(thumbnail, Err(Error::Config(_))));
+    let page = signer
+        .documents()
+        .download_certificated_page("document", "page")
+        .await;
+    assert!(matches!(page, Err(Error::Config(_))));
+}

@@ -194,7 +194,8 @@ pub struct ProtectedResourceMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AuthorizationServerMetadata {
-    /// Issuer identifier.
+    /// Issuer identifier. Compare the authorization response's `iss`
+    /// parameter with this exact discovered value before exchanging its code.
     pub issuer: String,
     /// Browser-facing endpoint the user is redirected to. Build the redirect
     /// with [`AuthorizationRequest`](crate::resources::AuthorizationRequest).

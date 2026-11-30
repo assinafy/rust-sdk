@@ -19,19 +19,23 @@ use crate::models::{
 /// Ask for the narrowest set the integration needs: a token that never writes
 /// should not carry `documents:write`.
 pub mod scope {
-    /// Read documents, their pages, tags, signers, assignments and activity.
+    /// Read documents, their signers, assignments and activity, WhatsApp
+    /// notifications sent for an assignment, webhook event types, and webhook
+    /// delivery history.
     pub const DOCUMENTS_READ: &str = "documents:read";
-    /// Create, update and delete documents, and manage their signers,
-    /// assignments and activity.
+    /// Create documents and send them for signature. Sending may spend the
+    /// workspace's notification credits.
     pub const DOCUMENTS_WRITE: &str = "documents:write";
     /// Read reusable document templates, their pages, roles, fields and tags.
     pub const TEMPLATES_READ: &str = "templates:read";
     /// Create, update and delete templates, their pages, roles, fields and
     /// tags.
     pub const TEMPLATES_WRITE: &str = "templates:write";
-    /// Read the workspace's profile, theme and logo.
+    /// Read the workspace's profile, theme, logo, document KPIs, webhook
+    /// subscription and endpoints, and available signing features.
     pub const ACCOUNT_READ: &str = "account:read";
-    /// Create, update and delete the workspace webhook endpoints.
+    /// Change or deactivate the webhook subscription, manage endpoints, enable
+    /// or rotate an endpoint's signing secret, and re-send a delivery.
     pub const WEBHOOKS_WRITE: &str = "webhooks:write";
     /// Identify the authenticated user and enable `GET /oauth/userinfo`.
     pub const OPENID: &str = "openid";
@@ -135,11 +139,38 @@ fn base64url(input: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(input)
 }
 
+fn validate_protected_resource_metadata(
+    metadata: ProtectedResourceMetadata,
+    expected_resource: &str,
+) -> Result<ProtectedResourceMetadata> {
+    if metadata.resource != expected_resource {
+        return Err(Error::UnexpectedResponse(
+            "OAuth protected-resource metadata does not identify the configured API origin".into(),
+        ));
+    }
+    Ok(metadata)
+}
+
+/// RFC 8414 §3.3: metadata whose `issuer` is not identical to the requested
+/// issuer must not be used.
+fn validate_authorization_server_metadata(
+    metadata: AuthorizationServerMetadata,
+    requested_issuer: &str,
+) -> Result<AuthorizationServerMetadata> {
+    if metadata.issuer != requested_issuer {
+        return Err(Error::UnexpectedResponse(
+            "OAuth authorization-server metadata does not identify the requested issuer".into(),
+        ));
+    }
+    Ok(metadata)
+}
+
 /// Builder for the browser URL that starts the authorization-code flow.
 ///
 /// This performs no request: [`url`](Self::url) returns the address to
-/// redirect the user's browser to.
-#[derive(Debug, Clone)]
+/// redirect the user's browser to. `Debug` redacts `state` and `nonce`, which
+/// bind the flow to the initiating session.
+#[derive(Clone)]
 pub struct AuthorizationRequest {
     client_id: String,
     redirect_uri: String,
@@ -148,6 +179,21 @@ pub struct AuthorizationRequest {
     state: Option<String>,
     nonce: Option<String>,
     resource: Option<String>,
+}
+
+impl fmt::Debug for AuthorizationRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |value: &Option<String>| value.as_ref().map(|_| "**redacted**");
+        f.debug_struct("AuthorizationRequest")
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code_challenge", &self.code_challenge)
+            .field("scopes", &self.scopes)
+            .field("state", &redacted(&self.state))
+            .field("nonce", &redacted(&self.nonce))
+            .field("resource", &self.resource)
+            .finish()
+    }
 }
 
 impl AuthorizationRequest {
@@ -190,8 +236,9 @@ impl AuthorizationRequest {
     ///
     /// Generate a new random value for every attempt, as with the PKCE pair.
     /// In the callback, before anything else, check that `state` equals the
-    /// stored value and `iss` equals `https://auth.assinafy.com.br` — on
-    /// `error=` returns too — and stop if either differs.
+    /// stored value and `iss` equals the discovered
+    /// [`AuthorizationServerMetadata::issuer`] — on `error=` returns too —
+    /// and stop if either differs.
     pub fn state<S: Into<String>>(mut self, state: S) -> Self {
         self.state = Some(state.into());
         self
@@ -560,7 +607,8 @@ impl fmt::Debug for RevokeRequest {
 /// 3. The user approves; the browser returns to your `redirect_uri` with
 ///    `?code=…&state=…&iss=…`. Before anything else — on `error=` returns
 ///    too — check that `state` equals the value you stored and `iss` equals
-///    `https://auth.assinafy.com.br`; stop if either differs.
+///    the discovered [`AuthorizationServerMetadata::issuer`]; stop if either
+///    differs.
 /// 4. Exchange the code with [`OAuthApi::token`] and
 ///    [`TokenRequest::authorization_code`].
 /// 5. Call the API with [`Auth::Bearer`](crate::Auth::Bearer). The token
@@ -615,12 +663,6 @@ impl fmt::Debug for RevokeRequest {
 /// println!("connected to workspace {workspace}");
 /// # Ok(()) }
 /// ```
-///
-/// # Availability
-///
-/// The OAuth endpoints are served by **production only**. Other deployments
-/// answer `404 Página não encontrada.` and do not publish
-/// `/.well-known/oauth-protected-resource` at all.
 #[derive(Debug)]
 pub struct OAuthApi<'a> {
     http: &'a HttpClient,
@@ -656,6 +698,7 @@ impl<'a> OAuthApi<'a> {
     ///     "templates:read",
     ///     "templates:write",
     ///     "account:read",
+    ///     "webhooks:write",
     ///     "openid",
     ///     "profile",
     ///     "email"
@@ -666,7 +709,9 @@ impl<'a> OAuthApi<'a> {
     pub async fn protected_resource_metadata(&self) -> Result<ProtectedResourceMetadata> {
         let url = self.http.well_known_url("oauth-protected-resource")?;
         let req = self.http.request_absolute_public(Method::GET, url)?;
-        self.http.send_data(req).await
+        let metadata: ProtectedResourceMetadata = self.http.send_data(req).await?;
+        let expected = self.http.base_url().origin().ascii_serialization();
+        validate_protected_resource_metadata(metadata, &expected)
     }
 
     /// Fetch the authorization server's metadata — step two of discovery.
@@ -714,12 +759,14 @@ impl<'a> OAuthApi<'a> {
         &self,
         issuer: S,
     ) -> Result<AuthorizationServerMetadata> {
-        let issuer = Url::parse(issuer.as_ref())
+        let requested_issuer = issuer.as_ref().to_owned();
+        let issuer = Url::parse(&requested_issuer)
             .map_err(|e| Error::Config(format!("invalid OAuth issuer URL: {e}")))?;
         validate_https_url(&issuer)?;
         let url = issuer.join("/.well-known/oauth-authorization-server")?;
         let req = self.http.request_absolute_public(Method::GET, url)?;
-        self.http.send_data(req).await
+        let metadata: AuthorizationServerMetadata = self.http.send_data(req).await?;
+        validate_authorization_server_metadata(metadata, &requested_issuer)
     }
 
     /// Exchange an authorization code, refresh token, or internal-service
@@ -786,7 +833,10 @@ impl<'a> OAuthApi<'a> {
     /// [`Error::Api`](crate::Error::Api) — and never resends a request, not
     /// even the HTTP/2 refusals reqwest otherwise retries.
     pub async fn token(&self, body: &TokenRequest) -> Result<TokenResponse> {
-        let req = self.http.request_oauth("oauth/token")?.form(body);
+        let req = self
+            .http
+            .request_single_send_public(Method::POST, "oauth/token")?
+            .form(body);
         let token: TokenResponse = self.http.send_data(req).await?;
         // A refresh retires the token it sends, so a success without a
         // different successor leaves the caller holding a dead token.
@@ -833,7 +883,10 @@ impl<'a> OAuthApi<'a> {
     /// Sent like [`token`](Self::token): exactly once, through the SDK-owned
     /// transport, never following a redirect.
     pub async fn revoke(&self, body: &RevokeRequest) -> Result<()> {
-        let req = self.http.request_oauth("oauth/revoke")?.form(body);
+        let req = self
+            .http
+            .request_single_send_public(Method::POST, "oauth/revoke")?
+            .form(body);
         self.http.send_no_content(req).await
     }
 
@@ -1099,6 +1152,57 @@ mod tests {
         crate::Client::builder()
             .base_url(crate::BaseUrl::custom(format!("http://{address}/v1")).unwrap())
             .timeout(std::time::Duration::from_secs(5))
+    }
+
+    #[test]
+    fn discovery_refuses_mismatched_metadata_and_accepts_matching_metadata() {
+        let protected_resource = |resource: &str| {
+            serde_json::from_value::<ProtectedResourceMetadata>(serde_json::json!({
+                "resource": resource,
+                "authorization_servers": ["https://auth.assinafy.com.br"]
+            }))
+            .unwrap()
+        };
+        assert!(matches!(
+            validate_protected_resource_metadata(
+                protected_resource("https://other.example.invalid"),
+                "https://api.assinafy.com.br"
+            ),
+            Err(Error::UnexpectedResponse(_))
+        ));
+        assert!(
+            validate_protected_resource_metadata(
+                protected_resource("https://api.assinafy.com.br"),
+                "https://api.assinafy.com.br"
+            )
+            .is_ok()
+        );
+
+        let authorization_server = |issuer: &str| {
+            serde_json::from_value::<AuthorizationServerMetadata>(serde_json::json!({
+                "issuer": issuer,
+                "authorization_endpoint": "https://auth.assinafy.com.br/oauth/authorize",
+                "token_endpoint": "https://api.assinafy.com.br/v1/oauth/token"
+            }))
+            .unwrap()
+        };
+        let requested = "https://auth.assinafy.com.br";
+        for mismatched in [
+            "https://other.example.invalid",
+            "https://auth.assinafy.com.br/",
+        ] {
+            assert!(matches!(
+                validate_authorization_server_metadata(authorization_server(mismatched), requested),
+                Err(Error::UnexpectedResponse(_))
+            ));
+        }
+        assert!(
+            validate_authorization_server_metadata(
+                authorization_server("https://auth.assinafy.com.br"),
+                requested
+            )
+            .is_ok()
+        );
     }
 
     #[tokio::test]

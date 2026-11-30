@@ -641,3 +641,46 @@ async fn envelope_signer_notification_pairings_match_assignment_rules() {
         ));
     }
 }
+
+#[tokio::test]
+async fn envelope_collect_pages_without_fields_are_sent_but_signers_must_still_be_placed() {
+    let field = AssignmentField::new("signer", "field")
+        .display_settings(json!({"left":10,"top":20,"width":100,"height":30}));
+    let collect = |entries| {
+        CreateEnvelopeBody::new(
+            "Contract",
+            vec![EnvelopeSignerConfig::new("signer")],
+            vec![
+                EnvelopeDocumentBody::new("document", ["signer"])
+                    .method(AssignmentMethod::Collect)
+                    .entries(entries),
+            ],
+        )
+    };
+
+    let (client, server) = mock(envelope());
+    client
+        .envelopes("account")
+        .create(collect(vec![
+            AssignmentEntry::new("page", vec![field]),
+            AssignmentEntry::new("blank", vec![]),
+        ]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        server.join().unwrap().body["documents"][0]["entries"][1],
+        json!({"page_id":"blank","fields":[]})
+    );
+
+    // A signer placed on no field is still refused before any request.
+    let client = validation_client().with_auth(Auth::ApiKey("example-redacted-key".into()));
+    assert!(matches!(
+        client
+            .envelopes("account")
+            .create(collect(vec![AssignmentEntry::new("blank", vec![])]))
+            .send()
+            .await,
+        Err(Error::Validation(_))
+    ));
+}

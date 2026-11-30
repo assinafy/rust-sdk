@@ -42,7 +42,7 @@ async fn main() -> assinafy::Result<()> {
 }
 ```
 
-Build one cloneable `Client` and use its resource handles: `accounts_api`, `account`, `api_keys`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public`, `auth_api`, and `oauth`. Calls return `assinafy::Result<T>` and unwrap the API's `{status,message,data}` envelope; OAuth metadata and tokens remain flat.
+Build one cloneable `Client` and use its resource handles: `accounts_api`, `account`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public`, and `oauth`. Calls return `assinafy::Result<T>` and unwrap the API's `{status,message,data}` envelope; OAuth metadata and tokens remain flat.
 
 ## Authentication and environments
 
@@ -51,7 +51,7 @@ Build one cloneable `Client` and use its resource handles: `accounts_api`, `acco
 - `Auth::AccessToken`: legacy `?access-token=` form.
 - `Auth::AccessCode`: only signer routes, as `?signer-access-code=`. Supplied by the signing flow, including the hosted embed session exchange.
 
-Production is the default. For sandbox, use `BaseUrl::custom("https://sandbox.assinafy.com.br/v1")`. Custom non-loopback URLs must be HTTPS and cannot contain credentials, a query, or a fragment. Secrets and private download/capture URLs are redacted from `Debug`.
+Production is the default; `BaseUrl::custom(...)` selects another API base URL. Custom non-loopback URLs must be HTTPS and cannot contain credentials, a query, or a fragment. Secrets and private download/capture URLs are redacted from `Debug`.
 
 ## OAuth 2.1 with PKCE
 
@@ -66,17 +66,18 @@ Register an exact HTTPS callback under Settings → OAuth applications. Public c
 7. Serialize refreshes per connection. Every refresh rotates the token for another 30 days; atomically save the new refresh token before using the access token. Never retry an uncertain refresh or reuse a retired token.
 8. Revoke the current refresh token once with `RevokeRequest` before deleting a connection.
 
-Token and revocation requests are form-encoded, never redirected, and sent once. `offline_access` is not returned in the granted `scope`. OAuth is available in production only.
+Token and revocation requests are form-encoded, never redirected, and sent once. `offline_access` is not returned in the granted `scope`.
 
 ## Complete document and signing flow
 
 1. Create or reuse signers with `signers(account).create(...)`; provide the contact required by the selected channel and `government_id` when needed.
-2. Upload a PDF (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
+2. Upload a PDF, DOC, DOCX or ODT file (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
 3. Poll `documents().get(...)` with a deadline until `metadata_ready`; persist IDs so retries resume existing resources.
 4. Add tags by **name**, place fields, and call `assignments().estimate_cost(...)`.
 5. Create a `Virtual` or `Collect` assignment. Do not repeat document or assignment creation after an uncertain response.
 6. Deliver each private signing URL. The signer confirms the required email/WhatsApp contact with `confirm_data_only(...)`, records terms acceptance, completes verification, fills their own items, and signs. `confirm_data(...)` also fetches the profile afterward.
 7. Await a verified webhook or bounded polling; then download `ArtifactName::Certificated`, `Pades`, `CertificatePage`, or `Bundle`.
+8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Cancel an envelope's document through the envelope.
 
 Allowed verification/notification pairs:
 
@@ -95,7 +96,7 @@ The signer client must carry only `Auth::AccessCode`. For biometric verification
 
 `InReview` permits signing but holds certification. The workspace reads `assignments().identity_verification(...)`, downloads only named evidence images, and submits an explicit `IdentityReviewDecision`. Approval releases certification after all signatures; rejection cancels the document. Evidence images disappear after review.
 
-A1/A3 completion requires the signer's own certificate and the Web PKI browser extension. Its production-only start/complete handshake is outside the published OpenAPI contract and this server SDK; the SDK fully configures, estimates, creates, and observes certificate assignments and downloads their PAdES artifact.
+A1/A3 completion requires the signer's own certificate and the Web PKI browser extension. Its start/complete handshake is outside the published OpenAPI contract and this server SDK; the SDK fully configures, estimates, creates, and observes certificate assignments and downloads their PAdES artifact.
 
 ## Templates, contracts, and webhooks
 
@@ -117,7 +118,7 @@ Owners can set `account(id).update_notification_policy(...)`; users independentl
 
 ## Scheduled sends, signer capacities, and watchers
 
-Use `assignments().schedule(document, body, options, send_at)` or `envelopes(account).schedule(body, send_at)` to defer sending by one hour to 90 days. These routes require deployment support. Expirations must be at least two hours after the scheduled time. Creation stores the request without charging; execution checks current permissions, prices and balances. Keep the returned ID, list through `scheduled_sends(account)`, and use `cancel(id)` or `send_now(id)` while pending. Scheduling has no idempotency key; never repeat an uncertain creation. A send-now refusal leaves it pending.
+Use `assignments().schedule(document, body, options, send_at)` or `envelopes(account).schedule(body, send_at)` to defer sending by one hour to 90 days. Expirations must be at least two hours after the scheduled time. Creation stores the request without charging; execution checks current permissions, prices and balances. Keep the returned ID, list through `scheduled_sends(account)`, and use `cancel(id)` or `send_now(id)` while pending. Scheduling has no idempotency key; never repeat an uncertain creation. A send-now refusal leaves it pending.
 
 Set `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` for certificate-page capacities, use the same options with `estimate_cost_with_options`, and read stored capacities with `documents().signer_capacities(document)`. `set_watchers(document, ids)` replaces up to ten email contacts; an empty list clears them. Watchers receive outcome emails without attachments and require workspace credentials other than OAuth. `notification_history(document)` includes delivery/open timestamps; `envelopes(account).estimate_resend_cost(envelope, signer)` prices a reminder without sending it.
 
@@ -127,7 +128,7 @@ List builders expose supported `search`, `sort`, filter, `page`, and `per_page` 
 
 `Error::Api` preserves HTTP status, server message, refusal `code()` and field errors, structured data, `Retry-After`, rate-limit headers, and OAuth error codes. Decode errors report category/location/body length, never the response body. Caller-supplied path IDs cannot retarget a route; authenticated binary redirects keep credentials only on safe same-origin HTTPS URLs.
 
-Unknown documented response values are retained where the public model supports an `Other`/`Unknown` variant. The SDK preserves live compatibility behavior such as assignment `accountId`, field update extras, old webhook subscription routes, and template CRUD; it does not remove working operations merely because a deployment or plan rejects them.
+Unknown documented response values are retained where the public model supports an `Other`/`Unknown` variant. The SDK preserves live compatibility behavior such as assignment `accountId`, field update extras, old webhook subscription routes, and template CRUD; it does not remove working operations merely because a plan rejects them.
 
 ## Validation
 

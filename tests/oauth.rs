@@ -1,4 +1,4 @@
-//! Interactive production OAuth connection test using an HTTPS callback tunnel.
+//! Interactive OAuth connection test using an HTTPS callback tunnel.
 //!
 //! Set `ASSINAFY_OAUTH_CLIENT_ID`, `ASSINAFY_OAUTH_REDIRECT_URI` and
 //! `ASSINAFY_OAUTH_CALLBACK_ADDR` (a loopback socket), then run:
@@ -97,7 +97,7 @@ async fn connection_exchanges_refreshes_and_revokes_tokens() -> Result<()> {
             return Err(Error::Validation("duplicate callback parameter".into()));
         }
     }
-    if params.get("state") != Some(&state) || params.get("iss") != Some(issuer) {
+    if params.get("state") != Some(&state) || params.get("iss") != Some(&server.issuer) {
         return Err(Error::Validation(
             "callback state or issuer mismatch".into(),
         ));
@@ -154,8 +154,9 @@ async fn connection_exchanges_refreshes_and_revokes_tokens() -> Result<()> {
     if let Some(secret) = secret {
         revoke = revoke.client_secret(secret);
     }
-    client.oauth().revoke(&revoke).await?;
+    let cleanup = client.oauth().revoke(&revoke).await;
     let (accounts, user, refreshed_accounts, rotated) = workflow?;
+    cleanup?;
     assert_eq!(accounts.len(), 1);
     assert_eq!(refreshed_accounts.len(), 1);
     assert_eq!(accounts[0].id, refreshed_accounts[0].id);

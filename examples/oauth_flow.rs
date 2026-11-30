@@ -12,8 +12,6 @@
 //! ASSINAFY_OAUTH_REDIRECT_URI=https://app.example.invalid/callback \
 //!   cargo run --example oauth_flow
 //! ```
-//!
-//! The OAuth endpoints are served by production, which is the default base URL.
 
 use std::collections::HashMap;
 
@@ -22,9 +20,6 @@ use assinafy::resources::{
     AuthorizationRequest, PkceChallenge, RevokeRequest, TokenRequest, scope,
 };
 use assinafy::{Auth, Client};
-
-/// The `iss` every Assinafy authorization response carries (RFC 9207).
-const ISSUER: &str = "https://auth.assinafy.com.br";
 
 #[tokio::main]
 async fn main() -> assinafy::Result<()> {
@@ -79,7 +74,7 @@ async fn main() -> assinafy::Result<()> {
     if callback.trim().is_empty() {
         return Ok(());
     }
-    let query = callback_parameters(callback.trim(), &redirect_uri, &state)?;
+    let query = callback_parameters(callback.trim(), &redirect_uri, &state, &server.issuer)?;
     let param = |name: &str| query.get(name).map(String::as_str);
 
     if let Some(error) = param("error") {
@@ -136,14 +131,16 @@ async fn finish_connection(
     if let Some(secret) = secret {
         revoke = revoke.client_secret(secret);
     }
-    client.oauth().revoke(&revoke).await?;
-    workflow
+    let cleanup = client.oauth().revoke(&revoke).await;
+    workflow?;
+    cleanup
 }
 
 fn callback_parameters(
     callback: &str,
     redirect_uri: &str,
     state: &str,
+    issuer: &str,
 ) -> assinafy::Result<HashMap<String, String>> {
     let callback = url::Url::parse(callback)?;
     let registered = url::Url::parse(redirect_uri)?;
@@ -159,7 +156,7 @@ fn callback_parameters(
         }
     }
     if query.get("state").map(String::as_str) != Some(state)
-        || query.get("iss").map(String::as_str) != Some(ISSUER)
+        || query.get("iss").map(String::as_str) != Some(issuer)
     {
         return Err(assinafy::Error::Validation(
             "callback state or issuer mismatch".into(),
@@ -175,27 +172,28 @@ mod tests {
     #[test]
     fn callback_rejects_wrong_uri_state_issuer_and_duplicate_parameters() {
         let base = "https://app.example.invalid/callback";
-        let valid = format!("{base}?code=example-redacted-code&state=expected&iss={ISSUER}");
+        let issuer = "https://auth.assinafy.com.br";
+        let valid = format!("{base}?code=example-redacted-code&state=expected&iss={issuer}");
         assert_eq!(
-            callback_parameters(&valid, base, "expected").unwrap()["code"],
+            callback_parameters(&valid, base, "expected", issuer).unwrap()["code"],
             "example-redacted-code"
         );
         for invalid in [
             valid.replace("/callback?", "/different?"),
             valid.replace("app.example.invalid", "other.example.invalid"),
             valid.replace("state=expected", "state=other"),
-            valid.replace(ISSUER, "https://other.example.invalid"),
+            valid.replace(issuer, "https://other.example.invalid"),
             format!("{valid}&code=second"),
-            format!("{base}?error=access_denied&state=other&iss={ISSUER}"),
+            format!("{base}?error=access_denied&state=other&iss={issuer}"),
         ] {
             assert!(matches!(
-                callback_parameters(&invalid, base, "expected"),
+                callback_parameters(&invalid, base, "expected", issuer),
                 Err(assinafy::Error::Validation(_))
             ));
         }
-        let denied = format!("{base}?error=access_denied&state=expected&iss={ISSUER}");
+        let denied = format!("{base}?error=access_denied&state=expected&iss={issuer}");
         assert_eq!(
-            callback_parameters(&denied, base, "expected").unwrap()["error"],
+            callback_parameters(&denied, base, "expected", issuer).unwrap()["error"],
             "access_denied"
         );
     }
@@ -210,19 +208,29 @@ mod tests {
         let empty = (200, r#"{"status":200,"data":[]}"#);
         let account = (
             200,
-            r#"{"status":200,"data":[{"id":"account-id","name":"Example Workspace"}]}"#,
+            r#"{"status":200,"data":[{"id":"acc_1234567890abcdef12345678","name":"Example Workspace"}]}"#,
         );
-        for (responses, refresh) in [
-            (vec![failure], Some("sentinel-refresh")),
-            (vec![empty], None),
-            (vec![account, failure], Some("sentinel-refresh")),
+        for (responses, refresh, cleanup, expected_status) in [
+            (
+                vec![failure],
+                Some("sentinel-refresh"),
+                (500, r#"{"message":"cleanup failed"}"#),
+                Some(503),
+            ),
+            (vec![empty], None, (200, ""), None),
+            (
+                vec![account, failure],
+                Some("sentinel-refresh"),
+                (200, ""),
+                Some(503),
+            ),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
             let address = listener.local_addr().unwrap();
             let server = std::thread::spawn(move || {
                 let mut requests = Vec::new();
-                for (status, response) in responses.into_iter().chain([(200, "")]) {
+                for (status, response) in responses.into_iter().chain([cleanup]) {
                     let deadline = Instant::now() + Duration::from_secs(5);
                     let mut stream = loop {
                         match listener.accept() {
@@ -273,11 +281,10 @@ mod tests {
                 "access_token":"sentinel-access", "refresh_token":refresh, "scope":"openid"
             }))
             .unwrap();
-            assert!(
-                finish_connection(&client, "client-id", Some("sentinel-secret"), &token)
-                    .await
-                    .is_err()
-            );
+            let error = finish_connection(&client, "client-id", Some("sentinel-secret"), &token)
+                .await
+                .unwrap_err();
+            assert_eq!(error.status(), expected_status);
             let requests = server.join().unwrap();
             let (headers, body) = requests.last().unwrap();
             assert!(headers.starts_with("POST /v1/oauth/revoke "));

@@ -72,7 +72,8 @@ pub struct EnvelopeDocumentBody {
     /// Signing method; omitted defaults to virtual.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<AssignmentMethod>,
-    /// Page field placements, required for collect documents.
+    /// Page field placements, required for collect documents. A page with no
+    /// fields adds nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entries: Option<Vec<AssignmentEntry>>,
     /// ISO 8601 date, Unix seconds or null for no expiration.
@@ -152,7 +153,6 @@ impl EnvelopeDocumentBody {
             if entries.is_empty()
                 || entries.iter().any(|entry| {
                     entry.page_id.trim().is_empty()
-                        || entry.fields.is_empty()
                         || entry.fields.iter().any(|field| {
                             field.field_id.trim().is_empty()
                                 || !field
@@ -163,7 +163,7 @@ impl EnvelopeDocumentBody {
                 })
             {
                 return Err(Error::Validation(
-                    "collect documents require pages with fields and display_settings objects"
+                    "collect documents require pages whose fields carry display_settings objects"
                         .into(),
                 ));
             }
@@ -335,6 +335,13 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Build `/accounts/{account_id}/envelopes/{suffix…}`.
+fn envelopes_path(http: &HttpClient, account_id: &str, suffix: &[&str]) -> Result<String> {
+    let mut segments = vec!["accounts", account_id, "envelopes"];
+    segments.extend_from_slice(suffix);
+    http.path(&segments)
+}
+
 /// Body for adding a document to an existing envelope.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddEnvelopeDocumentBody {
@@ -431,7 +438,7 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"envelope","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"envelope","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
     /// ```
     pub async fn schedule(
         &self,
@@ -481,9 +488,7 @@ impl<'a> EnvelopesApi<'a> {
     }
 
     fn path(&self, suffix: &[&str]) -> Result<String> {
-        let mut segments = vec!["accounts", self.account_id.as_str(), "envelopes"];
-        segments.extend_from_slice(suffix);
-        self.http.path(&segments)
+        envelopes_path(self.http, &self.account_id, suffix)
     }
 
     /// List envelopes: `GET /accounts/{accountId}/envelopes`.
@@ -555,7 +560,7 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn get(&self, envelope_id: &str) -> Result<DocumentEnvelope> {
         let req = self
@@ -574,7 +579,7 @@ impl<'a> EnvelopesApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"envelope_1","name":"Updated contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Updated contract","message":null,"documents":[{"id":"document_2","position":1,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_1","position":2,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn update(
         &self,
@@ -722,7 +727,7 @@ impl<'a> EnvelopesApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"envelope_1","name":"Contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_2","position":2,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn add_document(
         &self,
@@ -747,7 +752,7 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"envelope_1","name":"Contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn remove_document(
         &self,
@@ -776,6 +781,8 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// Reusing it returns the original envelope without creating or charging
     /// again, regardless of the new body. Keys do not expire while associated.
+    /// While the first request with a key is still running, a repeat answers
+    /// `409` with code `IdempotencyKeyInUse`: try again.
     pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
         self.idempotency_key = Some(key.into());
         self
@@ -793,14 +800,12 @@ impl CreateEnvelopeRequest<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"envelope_1","name":"Contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn send(self) -> Result<DocumentEnvelope> {
         self.body.validate()?;
         validate_credit_ceiling(self.body.max_total_credits)?;
-        let path = self
-            .http
-            .path(&["accounts", &self.account_id, "envelopes"])?;
+        let path = envelopes_path(self.http, &self.account_id, &[])?;
         let mut req = self
             .http
             .request_workspace(Method::POST, &path)?
@@ -839,7 +844,7 @@ impl ListEnvelopesRequest<'_> {
         self.page = Some(page);
         self
     }
-    /// Set results per page.
+    /// Set results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, count: u32) -> Self {
         self.per_page = Some(count);
         self
@@ -854,7 +859,7 @@ impl ListEnvelopesRequest<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","message":null,"documents":[],"counts":null,"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}]}
+    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"thumbnail":"https://api.example.invalid/v1/documents/document_1/download/thumbnail"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}]}
     /// ```
     pub async fn send(self) -> Result<Page<DocumentEnvelope>> {
         if self
@@ -866,9 +871,7 @@ impl ListEnvelopesRequest<'_> {
                 "envelope status must be open or closed".into(),
             ));
         }
-        let path = self
-            .http
-            .path(&["accounts", &self.account_id, "envelopes"])?;
+        let path = envelopes_path(self.http, &self.account_id, &[])?;
         let mut query = Vec::new();
         if let Some(v) = self.search {
             query.push(("search", v));
@@ -912,7 +915,7 @@ impl ListEnvelopeActivitiesRequest<'_> {
         self.page = Some(page);
         self
     }
-    /// Set results per page (server default: twenty).
+    /// Set results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, count: u32) -> Self {
         self.per_page = Some(count);
         self
@@ -932,13 +935,11 @@ impl ListEnvelopeActivitiesRequest<'_> {
     /// {"status":200,"message":"","data":[{"id":1,"event":"document_uploaded","message":"Document uploaded","payload":[],"origin":null,"created_at":"2026-11-04T12:00:00Z","document_id":"document_1","document_name":"Contract.pdf"}]}
     /// ```
     pub async fn send(self) -> Result<Page<EnvelopeActivity>> {
-        let path = self.http.path(&[
-            "accounts",
+        let path = envelopes_path(
+            self.http,
             &self.account_id,
-            "envelopes",
-            &self.envelope_id,
-            "activities",
-        ])?;
+            &[&self.envelope_id, "activities"],
+        )?;
         let mut query = Vec::new();
         if let Some(v) = self.sort {
             query.push(("sort", v));

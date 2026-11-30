@@ -65,7 +65,8 @@ impl fmt::Debug for IdentityVerification {
 #[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct IdentityVerificationSession {
-    /// Session identifier.
+    /// Session identifier; empty when the response omits it.
+    #[serde(default)]
     pub id: String,
     /// Hosted capture bearer URL. Open it unchanged, including its fragment;
     /// never log it or persist it in browser storage.
@@ -220,4 +221,25 @@ pub struct IdentityReviewer {
     pub id: String,
     /// User display name.
     pub name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_decodes_without_an_id_but_requires_the_url() {
+        let session: IdentityVerificationSession = serde_json::from_value(serde_json::json!({
+            "url": "https://verify.example.invalid/c/session-id#t=example-redacted-token"
+        }))
+        .unwrap();
+        assert_eq!(session.id, "");
+        assert!(session.url.ends_with("#t=example-redacted-token"));
+        assert!(
+            serde_json::from_value::<IdentityVerificationSession>(
+                serde_json::json!({ "id": "session-id" })
+            )
+            .is_err()
+        );
+    }
 }

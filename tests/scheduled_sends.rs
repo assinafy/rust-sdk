@@ -10,7 +10,7 @@ use common::{Request, mock, validation_client};
 use serde_json::{Value, json};
 
 fn scheduled(kind: &str, status: &str) -> Value {
-    json!({"resource":"scheduled_send","id":"scheduled","type":kind,"document_ids":["document"],"status":status,"send_at":"2026-12-01T12:00:00Z","assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null})
+    json!({"resource":"scheduled_send","id":"scheduled","type":kind,"document_ids":["document"],"status":status,"send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null})
 }
 
 fn check(request: Request, method: &str, path: &str) -> Value {

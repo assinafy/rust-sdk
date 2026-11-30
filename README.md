@@ -42,7 +42,7 @@ async fn main() -> assinafy::Result<()> {
 }
 ```
 
-Crie um único `Client` clonável e use seus recursos: `accounts_api`, `account`, `api_keys`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public`, `auth_api` e `oauth`. As chamadas retornam `assinafy::Result<T>` e extraem o `data` do envelope `{status,message,data}`; metadados e tokens OAuth são planos.
+Crie um único `Client` clonável e use seus recursos: `accounts_api`, `account`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public` e `oauth`. As chamadas retornam `assinafy::Result<T>` e extraem o `data` do envelope `{status,message,data}`; metadados e tokens OAuth são planos.
 
 ## Autenticação e ambientes
 
@@ -51,7 +51,7 @@ Crie um único `Client` clonável e use seus recursos: `accounts_api`, `account`
 - `Auth::AccessToken`: formato legado `?access-token=`.
 - `Auth::AccessCode`: somente rotas do signatário, como `?signer-access-code=`. Fornecido pelo fluxo de assinatura, incluindo a troca da sessão incorporada hospedada.
 
-Produção é o padrão. Para sandbox, use `BaseUrl::custom("https://sandbox.assinafy.com.br/v1")`. URLs personalizadas fora de loopback devem ser HTTPS e não podem conter credenciais, query ou fragmento. Segredos e URLs privadas de download/captura são ocultados em `Debug`.
+Produção é o padrão; `BaseUrl::custom(...)` seleciona outra URL base da API. URLs personalizadas fora de loopback devem ser HTTPS e não podem conter credenciais, query ou fragmento. Segredos e URLs privadas de download/captura são ocultados em `Debug`.
 
 ## OAuth 2.1 com PKCE
 
@@ -66,17 +66,18 @@ Cadastre um callback HTTPS exato em Configurações → Aplicações OAuth. Clie
 7. Serialize refreshes por conexão. Cada refresh rotaciona o token por mais 30 dias; salve atomicamente o novo refresh token antes de usar o access token. Nunca repita um refresh incerto nem reutilize token aposentado.
 8. Revogue o refresh token atual uma vez com `RevokeRequest` antes de excluir a conexão.
 
-Token e revogação usam form encoding, não seguem redirects e são enviados uma vez. `offline_access` não volta no `scope` concedido. OAuth funciona somente em produção.
+Token e revogação usam form encoding, não seguem redirects e são enviados uma vez. `offline_access` não volta no `scope` concedido.
 
 ## Fluxo completo de documento e assinatura
 
 1. Crie ou reutilize signatários com `signers(account).create(...)`; informe o contato do canal escolhido e `government_id` quando necessário.
-2. Envie PDF (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
+2. Envie PDF, DOC, DOCX ou ODT (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
 3. Consulte `documents().get(...)` com prazo máximo até `metadata_ready`; persista IDs para retomar recursos existentes.
 4. Adicione tags por **nome**, posicione campos e chame `assignments().estimate_cost(...)`.
 5. Crie assignment `Virtual` ou `Collect`. Não repita criação de documento ou assignment após resposta incerta.
 6. Entregue cada URL privada. O signatário confirma o contato email/WhatsApp exigido com `confirm_data_only(...)`, registra a aceitação dos termos, conclui a verificação, preenche seus itens e assina. `confirm_data(...)` também consulta o perfil depois.
 7. Aguarde webhook verificado ou polling limitado; baixe `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
+8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Cancele documentos de envelope pelo envelope.
 
 Pares permitidos de verificação/notificação:
 
@@ -95,7 +96,7 @@ O cliente do signatário deve carregar somente `Auth::AccessCode`. Para biometri
 
 `InReview` permite assinar, mas segura a certificação. A conta lê `assignments().identity_verification(...)`, baixa somente as evidências nomeadas e envia uma `IdentityReviewDecision` explícita. Aprovação libera a certificação após todas as assinaturas; rejeição cancela o documento. Imagens desaparecem após a revisão.
 
-A conclusão A1/A3 exige o certificado do próprio signatário e a extensão Web PKI. O handshake start/complete, disponível somente em produção, fica fora do contrato OpenAPI publicado e deste SDK de servidor; o SDK configura, estima, cria e acompanha assignments por certificado e baixa seu artefato PAdES.
+A conclusão A1/A3 exige o certificado do próprio signatário e a extensão Web PKI. O handshake start/complete fica fora do contrato OpenAPI publicado e deste SDK de servidor; o SDK configura, estima, cria e acompanha assignments por certificado e baixa seu artefato PAdES.
 
 ## Templates, contratos e webhooks
 
@@ -117,7 +118,7 @@ Proprietários configuram `account(id).update_notification_policy(...)`; usuári
 
 ## Envios agendados, qualificação e observadores
 
-Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(account).schedule(body, send_at)` para enviar entre uma hora e 90 dias depois. Essas rotas exigem suporte no ambiente. Expirações devem ocorrer pelo menos duas horas após o envio agendado. A criação guarda a requisição sem cobrar; a execução verifica permissões, preços e saldos atuais. Guarde o ID retornado, liste por `scheduled_sends(account)` e use `cancel(id)` ou `send_now(id)` enquanto pendente. Agendamento não aceita chave de idempotência; nunca repita criação incerta. Uma recusa de envio imediato mantém o agendamento pendente.
+Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(account).schedule(body, send_at)` para enviar entre uma hora e 90 dias depois. Expirações devem ocorrer pelo menos duas horas após o envio agendado. A criação guarda a requisição sem cobrar; a execução verifica permissões, preços e saldos atuais. Guarde o ID retornado, liste por `scheduled_sends(account)` e use `cancel(id)` ou `send_now(id)` enquanto pendente. Agendamento não aceita chave de idempotência; nunca repita criação incerta. Uma recusa de envio imediato mantém o agendamento pendente.
 
 Use `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
 
@@ -127,7 +128,7 @@ Builders de lista expõem `search`, `sort`, filtros, `page` e `per_page` suporta
 
 `Error::Api` preserva status HTTP, mensagem, `code()` de recusa e erros de campo, dados estruturados, `Retry-After`, headers de limite e códigos OAuth. Erros de decode informam categoria/local/tamanho, nunca o corpo. IDs de caminho não podem redirecionar a rota; redirects binários autenticados mantêm credenciais somente em HTTPS seguro e mesma origem.
 
-Valores desconhecidos são preservados onde o modelo público oferece `Other`/`Unknown`. O SDK mantém comportamentos compatíveis ao vivo, como `accountId` de assignments, extras de update de campos, rotas antigas de webhook e CRUD de templates; operações funcionais não são removidas porque um deployment ou plano as recusa.
+Valores desconhecidos são preservados onde o modelo público oferece `Other`/`Unknown`. O SDK mantém comportamentos compatíveis ao vivo, como `accountId` de assignments, extras de update de campos, rotas antigas de webhook e CRUD de templates; operações funcionais não são removidas porque um plano as recusa.
 
 ## Validação
 

@@ -35,6 +35,14 @@ pub struct CostBreakdownItem {
 }
 
 /// Cost estimate response.
+///
+/// Reminder estimates (an assignment's or an envelope's `estimate-resend-cost`,
+/// also named [`ResendCostEstimate`](crate::models::ResendCostEstimate)) carry
+/// only `total`, `breakdown`, `credit_balance` and `has_sufficient_credits`.
+/// They send no document fields, so on them `documents`, `extra_document_cost`
+/// and `document_balance` read `0.0`, `needs_extra_document` reads `false`, and
+/// `blocking_reason` and `message` read `None`: a `document_balance` of `0.0`
+/// there says nothing about the workspace's document allowance.
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct CostEstimate {

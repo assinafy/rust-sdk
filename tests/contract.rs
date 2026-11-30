@@ -278,24 +278,44 @@ async fn identity_images_use_safe_paths_and_workspace_credentials() {
 
 #[tokio::test]
 async fn verification_methods_work_on_assignment_and_template_create_and_estimate() {
-    for (verification, notification) in [
-        (VerificationMethod::Email, NotificationMethod::Email),
-        (VerificationMethod::Whatsapp, NotificationMethod::Whatsapp),
+    // The expected strings are literals, so a serializer regression cannot hide
+    // by changing both sides of the comparison.
+    for (verification, notification, verification_wire, notification_wire) in [
+        (
+            VerificationMethod::Email,
+            NotificationMethod::Email,
+            "Email",
+            "Email",
+        ),
+        (
+            VerificationMethod::Whatsapp,
+            NotificationMethod::Whatsapp,
+            "Whatsapp",
+            "Whatsapp",
+        ),
         (
             VerificationMethod::DigitalCertificate,
             NotificationMethod::Email,
+            "DigitalCertificate",
+            "Email",
         ),
         (
             VerificationMethod::DigitalCertificate,
             NotificationMethod::Whatsapp,
+            "DigitalCertificate",
+            "Whatsapp",
         ),
         (
             VerificationMethod::id_document_face_match_basic(),
             NotificationMethod::Email,
+            "IdDocumentFaceMatchBasic",
+            "Email",
         ),
         (
             VerificationMethod::id_document_face_match_basic(),
             NotificationMethod::Whatsapp,
+            "IdDocumentFaceMatchBasic",
+            "Whatsapp",
         ),
     ] {
         let body = CreateAssignmentBody::from_signers(
@@ -333,8 +353,7 @@ async fn verification_methods_work_on_assignment_and_template_create_and_estimat
                 "POST",
                 &format!("/v1/documents/document/assignments{suffix}"),
             );
-            let mut signer =
-                json!({"verification_method":verification, "notification_methods":[notification]});
+            let mut signer = json!({"verification_method":verification_wire, "notification_methods":[notification_wire]});
             if !estimate {
                 signer["id"] = json!("signer");
                 signer["step"] = json!(1);
@@ -379,7 +398,7 @@ async fn verification_methods_work_on_assignment_and_template_create_and_estimat
                 "POST",
                 &format!("/v1/accounts/account/templates/template/documents{suffix}"),
             );
-            let mut signer = json!({"role_id":"role", "verification_method":verification, "notification_methods":[notification]});
+            let mut signer = json!({"role_id":"role", "verification_method":verification_wire, "notification_methods":[notification_wire]});
             if !estimate {
                 signer["id"] = json!("signer");
                 signer["step"] = json!(1);
@@ -458,6 +477,13 @@ async fn webhook_url_lookup_and_delete_encode_the_exact_registered_url() {
         validation_client()
             .webhooks("account")
             .delete_endpoint_by_url(" ")
+            .await,
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        validation_client()
+            .webhooks("account")
+            .list_endpoints_by_url(" ")
             .await,
         Err(Error::Validation(_))
     ));
@@ -640,4 +666,46 @@ async fn contract_tracking_routes_match_the_published_wire_contract() {
             .await,
         Err(Error::Validation(_))
     ));
+}
+
+#[tokio::test]
+async fn empty_contract_update_is_refused_locally_but_one_field_or_clear_sends() {
+    // The unreachable base URL turns any attempted request into a transport error.
+    assert!(matches!(
+        validation_client()
+            .with_auth(Auth::Bearer("sentinel-workspace-token".into()))
+            .contracts("account")
+            .update("document", &UpdateContractBody::new())
+            .await,
+        Err(Error::Validation(_))
+    ));
+
+    let contract = json!({
+        "resource": "document_contract",
+        "document_id": "document",
+        "status": "active",
+        "auto_renew": true,
+        "term": 1,
+        "external_references": [],
+        "updated_at": "2026-10-23T12:00:00Z"
+    });
+    for (update, expected) in [
+        (
+            UpdateContractBody::new().auto_renew(true),
+            json!({"auto_renew": true}),
+        ),
+        (
+            UpdateContractBody::new().clear_metadata(),
+            json!({"metadata": null}),
+        ),
+    ] {
+        let (client, server) = mock(contract.clone());
+        client
+            .with_auth(Auth::Bearer("sentinel-workspace-token".into()))
+            .contracts("account")
+            .update("document", &update)
+            .await
+            .unwrap();
+        assert_eq!(server.join().unwrap().body, expected);
+    }
 }

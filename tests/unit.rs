@@ -6,8 +6,7 @@ use assinafy::models::{
     VerificationMethod, WebhookDispatchKind, WebhookEvent,
 };
 use assinafy::resources::{
-    ApiKeyResponse, ConfirmSignerDataBody, CreateAssignmentBody, CreateAssignmentSigner,
-    EmailResult, LoginBody, RequestPasswordResetBody, SendTokenBody, SocialLoginBody,
+    ConfirmSignerDataBody, CreateAssignmentBody, CreateAssignmentSigner, SendTokenBody,
     TemplateDocumentSigner, UpdateContractBody, UpdateNotificationPreferencesBody, UpdateTagBody,
     VerifyCodeBody,
 };
@@ -294,18 +293,7 @@ fn auth_debug_redacts_credentials() {
 }
 
 #[test]
-fn response_debug_redacts_bearer_and_signing_urls() {
-    let login: assinafy::models::LoginResult = serde_json::from_value(serde_json::json!({
-        "access_token": "bearer-secret",
-        "user": {
-            "id": "user-1",
-            "name": "Example User",
-            "email": "user@example.invalid",
-            "created_at": "2026-08-20T00:00:00Z"
-        },
-        "accounts": []
-    }))
-    .unwrap();
+fn response_debug_redacts_signing_and_download_urls() {
     let signing_url: assinafy::models::SigningUrl = serde_json::from_value(serde_json::json!({
         "signer_id": "signer-1",
         "url": "https://sign.example.invalid/private-token"
@@ -330,24 +318,9 @@ fn response_debug_redacts_bearer_and_signing_urls() {
         Some("example-redacted-verification-code")
     );
     let page: TemplatePage = serde_json::from_value(payload["pages"][0].clone()).unwrap();
-    let rendered = format!("{login:?} {signing_url:?} {document:?} {public:?} {page:?}");
-    assert!(!rendered.contains("bearer-secret"));
+    let rendered = format!("{signing_url:?} {document:?} {public:?} {page:?}");
     assert!(!rendered.contains("private-token"));
     assert!(rendered.contains("redacted"));
-}
-
-#[test]
-fn api_key_response_accepts_missing_key() {
-    let response: ApiKeyResponse = serde_json::from_str(r#"{"api_key":null}"#).unwrap();
-    assert_eq!(response.api_key, None);
-}
-
-#[test]
-fn api_key_response_accepts_null_envelope_data() {
-    let envelope: Envelope<Option<ApiKeyResponse>> =
-        serde_json::from_str(r#"{"status":200,"message":"","data":null}"#).unwrap();
-    let response = envelope.data.unwrap_or_default();
-    assert_eq!(response.api_key, None);
 }
 
 #[test]
@@ -428,26 +401,6 @@ fn update_tag_body_can_clear_color() {
 }
 
 #[test]
-fn auth_request_builders_emit_documented_fields() {
-    assert_eq!(
-        serde_json::to_value(LoginBody::new("user@example.invalid", "secret")).unwrap(),
-        serde_json::json!({ "email": "user@example.invalid", "password": "secret" })
-    );
-    assert_eq!(
-        serde_json::to_value(RequestPasswordResetBody::new("user@example.invalid")).unwrap(),
-        serde_json::json!({ "email": "user@example.invalid" })
-    );
-    assert_eq!(
-        serde_json::to_value(SocialLoginBody::google("token", true)).unwrap(),
-        serde_json::json!({
-            "provider": "google",
-            "token": "token",
-            "has_accepted_terms": true
-        })
-    );
-}
-
-#[test]
 fn signer_confirmation_builder_preserves_legacy_identity_fields() {
     let json = serde_json::to_value(
         ConfirmSignerDataBody::new()
@@ -483,17 +436,6 @@ fn signer_confirmation_builder_emits_contacts_terms_and_legacy_code() {
             "code": "123456"
         })
     );
-}
-
-#[test]
-fn password_endpoint_email_result_decodes_documented_shape() {
-    let envelope: Envelope<EmailResult> = serde_json::from_value(serde_json::json!({
-        "status": 200,
-        "message": "",
-        "data": { "email": "user@example.invalid" }
-    }))
-    .unwrap();
-    assert_eq!(envelope.data.email, "user@example.invalid");
 }
 
 #[test]
@@ -904,41 +846,6 @@ fn self_user_decodes_live_users_self_shape() {
 }
 
 #[test]
-fn auth_change_reset_and_link_bodies_emit_documented_fields() {
-    use assinafy::resources::{ChangePasswordBody, LinkSocialLoginBody, ResetPasswordBody};
-
-    let change = serde_json::to_value(ChangePasswordBody::new(
-        "user@example.invalid",
-        "old-pw",
-        "new-pw",
-    ))
-    .unwrap();
-    // `current_password` is sent on the wire as `password`.
-    assert_eq!(
-        change,
-        serde_json::json!({
-            "email": "user@example.invalid",
-            "password": "old-pw",
-            "new_password": "new-pw"
-        })
-    );
-
-    // `token` is omitted entirely until set.
-    let reset =
-        serde_json::to_value(ResetPasswordBody::new("user@example.invalid", "new-pw")).unwrap();
-    assert!(reset.get("token").is_none());
-    let reset = serde_json::to_value(
-        ResetPasswordBody::new("user@example.invalid", "new-pw").token("tok-123"),
-    )
-    .unwrap();
-    assert_eq!(reset["token"], "tok-123");
-    assert_eq!(reset["new_password"], "new-pw");
-
-    let link = serde_json::to_value(LinkSocialLoginBody::new("google", "id-token")).unwrap();
-    assert_eq!(link["provider"], "google");
-}
-
-#[test]
 fn webhook_endpoint_body_sends_only_set_fields() {
     use assinafy::resources::WebhookEndpointBody;
     let create = serde_json::to_value(
@@ -1069,15 +976,6 @@ async fn send_token_refuses_a_non_email_channel_before_sending() {
 }
 
 #[test]
-fn login_result_carries_a_two_factor_challenge() {
-    let challenge: assinafy::models::LoginResult =
-        serde_json::from_value(serde_json::json!({ "mfa_token": "sentinel-mfa-token" })).unwrap();
-    assert_eq!(challenge.mfa_token.as_deref(), Some("sentinel-mfa-token"));
-    assert!(challenge.access_token.is_empty());
-    assert!(!format!("{challenge:?}").contains("sentinel-mfa-token"));
-}
-
-#[test]
 fn signer_models_decode_government_id() {
     let signer: assinafy::models::Signer = serde_json::from_value(serde_json::json!({
         "resource": "signer", "id": "signer-id", "full_name": "Maria Silva",
@@ -1152,4 +1050,22 @@ async fn nonfinite_contract_values_cannot_silently_clear_existing_values() {
             Err(Error::Validation(_))
         ));
     }
+}
+
+#[test]
+fn authorization_request_debug_redacts_session_binding_values() {
+    use assinafy::resources::{AuthorizationRequest, PkceChallenge};
+
+    let pkce = PkceChallenge::generate().unwrap();
+    let request = AuthorizationRequest::new("client", "https://app.example.invalid/cb", &pkce)
+        .state("sentinel-state")
+        .nonce("sentinel-nonce");
+    let rendered = format!("{request:?}");
+    assert!(!rendered.contains("sentinel-state"));
+    assert!(!rendered.contains("sentinel-nonce"));
+    assert!(rendered.contains("client"));
+    let url = request
+        .url("https://auth.example.invalid/oauth/authorize")
+        .unwrap();
+    assert!(url.contains("state=sentinel-state"));
 }

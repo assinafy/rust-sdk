@@ -45,7 +45,7 @@ impl VerifyCodeBody {
         }
     }
 
-    /// Include the signer access code in the JSON body for a legacy deployment.
+    /// Include the signer access code in the JSON body (legacy request form).
     #[deprecated(
         since = "3.6.1",
         note = "not part of the API contract and no longer sent; the access code travels only as Auth::AccessCode"
@@ -127,7 +127,7 @@ impl ConfirmSignerDataBody {
         self
     }
 
-    /// Set an inline verification code for a legacy deployment.
+    /// Set an inline verification code (legacy request form).
     ///
     /// Outside the documented contract; sent only when set.
     pub fn verification_code<S: Into<String>>(mut self, code: S) -> Self {
@@ -231,42 +231,42 @@ impl<'a> ListSignerDocumentsRequest<'a> {
         self
     }
 
-    /// Results per page.
+    /// Results per page: 20 by default, at most 50.
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
     }
 
-    /// Compatibility filter by document status. Deployments may ignore it.
-    ///
-    /// Outside the documented contract; sent only when set.
+    /// Compatibility filter by document status. Not in the published contract,
+    /// so the API may ignore it; sent only when set.
     pub fn status<S: Into<String>>(mut self, status: S) -> Self {
         self.status = Some(status.into());
         self
     }
 
-    /// Compatibility filter by assignment method. Deployments may ignore it.
-    ///
-    /// Outside the documented contract; sent only when set.
+    /// Compatibility filter by assignment method. Not in the published
+    /// contract, so the API may ignore it; sent only when set.
     pub fn method<S: Into<String>>(mut self, method: S) -> Self {
         self.method = Some(method.into());
         self
     }
 
-    /// Free-text search term. Outside the documented contract for this
-    /// route; [`SignerSelfApi::search_documents`] is the documented search.
+    /// Compatibility free-text search term. Not in the published contract for
+    /// this route, so the API may ignore it;
+    /// [`SignerSelfApi::search_documents`] is the documented search.
     pub fn search<S: Into<String>>(mut self, search: S) -> Self {
         self.search = Some(search.into());
         self
     }
 
-    /// Sort expression. Outside the documented contract; sent only when set.
+    /// Compatibility sort expression. Not in the published contract, so the
+    /// API may ignore it; sent only when set.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
     }
 
-    /// Execute the request.
+    /// Execute `GET /signers/{signer_id}/documents`.
     ///
     /// # Request payload
     ///
@@ -378,10 +378,12 @@ impl<'a> SignerSelfApi<'a> {
     ///     "full_name": "Maria Silva",
     ///     "email": "user@example.invalid",
     ///     "whatsapp_phone_number": "+5511998877665",
+    ///     "government_id": null,
     ///     "has_accepted_terms": true,
     ///     "has_signature": true,
     ///     "has_initial": false,
-    ///     "is_signature_reusable": true
+    ///     "is_signature_reusable": true,
+    ///     "verification_method": "Email"
     ///   }
     /// }
     /// ```
@@ -507,7 +509,8 @@ impl<'a> SignerSelfApi<'a> {
     /// ```json
     /// {
     ///   "status": 200,
-    ///   "message": ""
+    ///   "message": "",
+    ///   "data": []
     /// }
     /// ```
     pub async fn verify(&self, body: &VerifyCodeBody) -> Result<()> {
@@ -602,7 +605,7 @@ impl<'a> SignerSelfApi<'a> {
     ///     "account_id": "acc_1234567890abcdef12345678",
     ///     "template_id": null,
     ///     "name": "contract.pdf",
-    ///     "status": "metadata_ready",
+    ///     "status": "pending_signature",
     ///     "artifacts": {
     ///       "original": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/download/original",
     ///       "thumbnail": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/thumbnail"
@@ -612,12 +615,28 @@ impl<'a> SignerSelfApi<'a> {
     ///     "decline_reason": null,
     ///     "declined_by": null,
     ///     "tags": [],
-    ///     "assignment": null,
+    ///     "assignment": {
+    ///       "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///       "document_id": "103acccd24234c07858ffddf6d84", "created_at": "2026-07-19T14:57:00Z",
+    ///       "method": "virtual", "expires_at": null, "message": null,
+    ///       "signers": [ { "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
+    ///         "verification_method": "Email", "notification_methods": ["Email"],
+    ///         "completed": false } ],
+    ///       "copy_receivers": [], "items": [],
+    ///       "summary": { "signer_count": 1, "completed_count": 0, "signers": [] }
+    ///     },
     ///     "pages": [
     ///       { "id": "103acccd5c73af8009c3644af591", "number": 1, "height": 1651, "width": 1275 }
     ///     ],
     ///     "created_at": "2026-07-19T14:56:54Z",
-    ///     "updated_at": "2026-07-19T14:56:56Z"
+    ///     "updated_at": "2026-07-19T14:56:56Z",
+    ///     "current_signer": {
+    ///       "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
+    ///       "verification_method": "Email", "notification_methods": ["Email"],
+    ///       "completed": false
+    ///     },
+    ///     "is_signer_access_closed": false,
+    ///     "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null }
     ///   }
     /// }
     /// ```
@@ -649,7 +668,11 @@ impl<'a> SignerSelfApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": {
     ///   "id": "document-id", "name": "example.pdf", "status": "pending_signature",
-    ///   "pages": [], "artifacts": {}, "is_closed": false
+    ///   "pages": [], "artifacts": {}, "is_closed": false,
+    ///   "current_signer": { "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
+    ///     "verification_method": "Email", "notification_methods": ["Email"], "completed": false },
+    ///   "is_signer_access_closed": false,
+    ///   "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null }
     /// } }
     /// ```
     pub async fn signable_document_with_accepted_terms(
@@ -662,31 +685,23 @@ impl<'a> SignerSelfApi<'a> {
 
     /// Sign one assignment with field values.
     ///
-    /// `POST /documents/{document_id}/assignments/{assignment_id}`.
+    /// `POST /documents/{document_id}/assignments/{assignment_id}`. Forwards to
+    /// [`AssignmentsApi::sign`](crate::resources::AssignmentsApi::sign).
     ///
     /// # Request payload
     ///
-    /// A JSON array of filled field items.
-    ///
     /// ```json
     /// [
-    ///   {
-    ///     "itemId": "103acccd7a1b2c3d4e5f60718293",
-    ///     "fieldId": "102f88b1c2d3e4f5a6b7c8d9e0f1",
-    ///     "pageId": "103acccd5c73af8009c3644af591",
-    ///     "value": "Maria Silva"
-    ///   }
+    ///   { "itemId": "103033c9d33326458deb74fc3052",
+    ///     "fieldId": "102d25a48bc7357b93f9b8e01b24",
+    ///     "pageId": "615213ed81b071f4293b2fc2", "value": "Signed by Maria Silva" }
     /// ]
     /// ```
     ///
     /// # Response payload
     ///
     /// ```json
-    /// {
-    ///   "status": 200,
-    ///   "message": "",
-    ///   "data": {}
-    /// }
+    /// { "status": 200, "message": "", "data": {} }
     /// ```
     pub async fn sign<D: AsRef<str>, A: AsRef<str>, I>(
         &self,
@@ -704,23 +719,21 @@ impl<'a> SignerSelfApi<'a> {
 
     /// Decline one assignment.
     ///
-    /// `PUT /documents/{document_id}/assignments/{assignment_id}/reject`.
+    /// `PUT /documents/{document_id}/assignments/{assignment_id}/reject`. Forwards to
+    /// [`AssignmentsApi::reject`](crate::resources::AssignmentsApi::reject).
     ///
     /// # Request payload
     ///
+    /// `decline_reason` holds at most 2000 characters.
+    ///
     /// ```json
-    /// {
-    ///   "decline_reason": "Incorrect signer information"
-    /// }
+    /// { "decline_reason": "I do not agree with clause 2." }
     /// ```
     ///
     /// # Response payload
     ///
     /// ```json
-    /// {
-    ///   "status": 200,
-    ///   "message": ""
-    /// }
+    /// { "status": 200, "message": "", "data": [] }
     /// ```
     pub async fn decline<D: AsRef<str>, A: AsRef<str>, R: AsRef<str>>(
         &self,
@@ -752,7 +765,7 @@ impl<'a> SignerSelfApi<'a> {
     ///     "account_id": "acc_1234567890abcdef12345678",
     ///     "template_id": null,
     ///     "name": "contract.pdf",
-    ///     "status": "metadata_ready",
+    ///     "status": "pending_signature",
     ///     "artifacts": {
     ///       "original": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/download/original",
     ///       "thumbnail": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/thumbnail"
@@ -762,12 +775,28 @@ impl<'a> SignerSelfApi<'a> {
     ///     "decline_reason": null,
     ///     "declined_by": null,
     ///     "tags": [],
-    ///     "assignment": null,
+    ///     "assignment": {
+    ///       "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///       "document_id": "103acccd24234c07858ffddf6d84", "created_at": "2026-07-19T14:57:00Z",
+    ///       "method": "virtual", "expires_at": null, "message": null,
+    ///       "signers": [ { "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
+    ///         "verification_method": "Email", "notification_methods": ["Email"],
+    ///         "completed": false } ],
+    ///       "copy_receivers": [], "items": [],
+    ///       "summary": { "signer_count": 1, "completed_count": 0, "signers": [] }
+    ///     },
     ///     "pages": [
     ///       { "id": "103acccd5c73af8009c3644af591", "number": 1, "height": 1651, "width": 1275 }
     ///     ],
     ///     "created_at": "2026-07-19T14:56:54Z",
-    ///     "updated_at": "2026-07-19T14:56:56Z"
+    ///     "updated_at": "2026-07-19T14:56:56Z",
+    ///     "current_signer": {
+    ///       "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
+    ///       "verification_method": "Email", "notification_methods": ["Email"],
+    ///       "completed": false
+    ///     },
+    ///     "is_signer_access_closed": false,
+    ///     "certified_copy": { "available": false, "notification_method": "Email", "resends_left": null }
     ///   }
     /// }
     /// ```
@@ -839,8 +868,8 @@ impl<'a> SignerSelfApi<'a> {
 
     /// Search a signer's documents (lightweight).
     ///
-    /// `GET /signers/{signer_id}/documents/search?search={term}`. Paginated via
-    /// `X-Pagination-*` headers.
+    /// `GET /signers/{signer_id}/documents/search?search={term}`. The route
+    /// takes no page parameters; every match arrives in one response.
     ///
     /// # Request payload
     ///
@@ -943,7 +972,8 @@ impl<'a> SignerSelfApi<'a> {
     /// ```json
     /// {
     ///   "status": 200,
-    ///   "message": ""
+    ///   "message": "",
+    ///   "data": []
     /// }
     /// ```
     pub async fn sign_multiple(&self, body: &SignMultipleDocumentsBody) -> Result<()> {
@@ -980,11 +1010,7 @@ impl<'a> SignerSelfApi<'a> {
     /// }
     /// ```
     pub async fn decline_multiple(&self, body: &DeclineMultipleDocumentsBody) -> Result<()> {
-        if body.decline_reason.chars().count() > 2000 {
-            return Err(Error::Validation(
-                "decline reason must contain at most 2000 characters".into(),
-            ));
-        }
+        super::assignments::validate_decline_reason(&body.decline_reason)?;
         let req = self
             .http
             .request_signer(Method::PUT, "signers/documents/decline-multiple")?
@@ -999,7 +1025,7 @@ impl<'a> SignerSelfApi<'a> {
     /// Only `original` is available while the signer still has to sign;
     /// other artifacts return `403`. Certified copies are delivered to the
     /// original contact; use [`Self::resend_certified_copy`] to request one.
-    /// The artifact argument remains available for deployment compatibility.
+    /// The artifact argument remains for source compatibility.
     ///
     /// # Response
     ///
@@ -1043,16 +1069,16 @@ impl<'a> SignerSelfApi<'a> {
 
     /// Upload a signature or initial image.
     ///
-    /// `POST /signature`. The production contract accepts PNG bytes with
-    /// `Content-Type: image/png`. The explicit `content_type` argument is
-    /// retained for older deployments that also accept JPEG.
+    /// `POST /signature`. The body is a PNG or JPEG file; pass `image/png` or
+    /// `image/jpeg` as `content_type` to match the bytes.
     ///
     /// The request body is the raw image bytes (not JSON); the image kind is
     /// selected via the `?type=signature|initial` query parameter.
     ///
     /// # Request payload
     ///
-    /// Raw image bytes, with `Content-Type: image/png`. Query parameters select
+    /// Raw image bytes, with `Content-Type: image/png` or `image/jpeg`. Query
+    /// parameters select
     /// the signature `type` and optionally `reuse`.
     ///
     /// ```text
@@ -1067,7 +1093,8 @@ impl<'a> SignerSelfApi<'a> {
     /// ```json
     /// {
     ///   "status": 200,
-    ///   "message": ""
+    ///   "message": "",
+    ///   "data": []
     /// }
     /// ```
     pub async fn upload_signature(
@@ -1084,8 +1111,8 @@ impl<'a> SignerSelfApi<'a> {
     /// `is_signature_reusable` flag.
     ///
     /// `POST /signature?type=signature|initial&reuse=true|false`.
-    /// Production callers should pass `image/png`; other media types are a
-    /// legacy compatibility extension.
+    /// The body is a PNG or JPEG file; pass `image/png` or `image/jpeg` as
+    /// `content_type` to match the bytes.
     ///
     /// `reuse = Some(v)` records whether the signer opted to reuse this
     /// signature in future processes; `None` omits the parameter and leaves
@@ -1094,7 +1121,8 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// # Request payload
     ///
-    /// Raw image bytes, with `Content-Type: image/png`. Query parameters select
+    /// Raw image bytes, with `Content-Type: image/png` or `image/jpeg`. Query
+    /// parameters select
     /// the signature `type` and optionally `reuse`.
     ///
     /// ```text
@@ -1109,7 +1137,8 @@ impl<'a> SignerSelfApi<'a> {
     /// ```json
     /// {
     ///   "status": 200,
-    ///   "message": ""
+    ///   "message": "",
+    ///   "data": []
     /// }
     /// ```
     pub async fn upload_signature_with_reuse(

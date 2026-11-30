@@ -221,7 +221,9 @@ async fn account_capabilities_and_webhook_test_and_overlap_rotation_match_contra
         result.previous_secret_expires_at.as_deref(),
         Some("2026-11-12T12:00:00Z")
     );
-    assert!(!format!("{result:?}").contains("sentinel-secret"));
+    let debug = format!("{result:?}");
+    assert!(!debug.contains("sentinel-secret"));
+    assert!(debug.contains("2026-11-12T12:00:00Z"));
     let r = server.join().unwrap();
     assert_request(
         &r,
@@ -230,6 +232,20 @@ async fn account_capabilities_and_webhook_test_and_overlap_rotation_match_contra
         false,
     );
     assert_eq!(r.body, json!({"keep_previous":true}));
+    let (client, server) = mock(json!({"secret":"sentinel-secret"}));
+    client
+        .webhooks("account")
+        .rotate_endpoint_secret("endpoint")
+        .await
+        .unwrap();
+    let r = server.join().unwrap();
+    assert_request(
+        &r,
+        "POST",
+        "/v1/accounts/account/webhooks/endpoints/endpoint/secret/rotate",
+        false,
+    );
+    assert!(r.body.is_null());
 }
 
 #[tokio::test]

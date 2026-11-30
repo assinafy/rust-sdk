@@ -10,11 +10,10 @@
 
 use bytes::Bytes;
 use reqwest::Method;
-use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::http::HttpClient;
+use crate::http::{FilePart, HttpClient, IMAGE_TYPES};
 use crate::models::{Account, AccountTheme, DocumentStatsRow};
 
 pub use crate::models::NotificationSenderType;
@@ -153,46 +152,26 @@ impl UpdateAccountBody {
 }
 
 /// Multipart body for uploading an account logo (`POST /accounts/{id}/logo`).
-pub struct UploadLogoRequest {
-    filename: String,
-    mime: String,
-    bytes: Bytes,
-}
+///
+/// The part's MIME type follows the file name's extension (`.png`, `.jpg`,
+/// `.jpeg`) and defaults to `image/png`.
+pub struct UploadLogoRequest(FilePart);
 
 impl UploadLogoRequest {
     /// Construct from in-memory image bytes (PNG or JPEG).
     pub fn from_bytes<S: Into<String>>(filename: S, bytes: impl Into<Bytes>) -> Self {
-        Self {
-            filename: filename.into(),
-            mime: "image/png".to_string(),
-            bytes: bytes.into(),
-        }
+        Self(FilePart::new(filename.into(), bytes.into(), IMAGE_TYPES))
     }
 
     /// Construct by reading a local image file.
     pub async fn from_path<P: AsRef<std::path::Path>>(path: P) -> Result<Self> {
-        let p = path.as_ref();
-        let filename = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::Config(format!("invalid filename: {}", p.display())))?
-            .to_owned();
-        let bytes = tokio::fs::read(p).await?;
-        Ok(Self::from_bytes(filename, bytes))
+        FilePart::read(path.as_ref(), IMAGE_TYPES).await.map(Self)
     }
 
-    /// Override the MIME type (defaults to `image/png`).
+    /// Override the MIME type inferred from the file name.
     pub fn content_type<S: Into<String>>(mut self, mime: S) -> Self {
-        self.mime = mime.into();
+        self.0.mime = mime.into();
         self
-    }
-
-    fn into_form(self) -> Result<Form> {
-        let part = Part::stream(self.bytes)
-            .file_name(self.filename)
-            .mime_str(&self.mime)
-            .map_err(|e| Error::Config(format!("invalid mime `{}`: {e}", self.mime)))?;
-        Ok(Form::new().part("file", part))
     }
 }
 
@@ -336,9 +315,11 @@ impl<'a> AccountApi<'a> {
     /// Delete this account.
     ///
     /// `DELETE /accounts/{account_id}`. By default this fails with `400` when
-    /// the workspace still has an active paid subscription; the error's `data`
-    /// lists the blockers. Use [`delete_forcing`](Self::delete_forcing) to
-    /// cancel any active subscription and delete immediately.
+    /// the workspace still has an active paid subscription. Read its blockers
+    /// with `err.api().and_then(|api| api.data["restrictions"].as_array())`.
+    /// Use [`delete_forcing`](Self::delete_forcing) to cancel any active
+    /// subscription and delete immediately. Deletion cancels the workspace's
+    /// pending documents, including documents in envelopes.
     ///
     /// # Request payload
     ///
@@ -356,6 +337,8 @@ impl<'a> AccountApi<'a> {
     /// Delete this account, cancelling any active paid subscription first.
     ///
     /// `DELETE /accounts/{account_id}` with body `{ "force": true }`.
+    /// Deletion cancels the workspace's pending documents, including documents
+    /// in envelopes.
     ///
     /// # Request payload
     ///
@@ -408,19 +391,12 @@ impl<'a> AccountApi<'a> {
     ///
     /// `GET /accounts/{account_id}/stats`. Monthly queries return the last 12
     /// months, most recent first. Daily queries return every day in the
-    /// requested month. The API zero-fills both series. This endpoint is
-    /// available on production only.
-    ///
-    /// # Request parameters
-    ///
-    /// ```json
-    /// { "granularity": "daily", "month": "2026-06" }
-    /// ```
+    /// requested month. The API zero-fills both series. OAuth access tokens
+    /// require the `account:read` scope.
     ///
     /// # Request payload
     ///
-    /// No request body. Resource identifiers are supplied in the route. Query
-    /// parameters are URL-encoded; only configured filters are sent.
+    /// No request body. Logical query fields:
     ///
     /// ```json
     /// { "granularity": "daily", "month": "2026-06" }
@@ -521,7 +497,7 @@ impl<'a> AccountApi<'a> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "logo"])?;
-        let form = logo.into_form()?;
+        let form = logo.0.into_form()?;
         let req = self.http.request(Method::POST, &path)?.multipart(form);
         self.http.send_no_content(req).await
     }
@@ -548,166 +524,25 @@ impl<'a> AccountApi<'a> {
     }
 }
 
-/// Partial workspace event policy. Omitted keys remain unchanged.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct UpdateNotificationPolicyEvents {
-    #[serde(rename = "DocumentCompleted", skip_serializing_if = "Option::is_none")]
-    document_completed: Option<bool>,
-    #[serde(rename = "SignerDeclined", skip_serializing_if = "Option::is_none")]
-    signer_declined: Option<bool>,
-    #[serde(rename = "DocumentCancelled", skip_serializing_if = "Option::is_none")]
-    document_cancelled: Option<bool>,
-    #[serde(
-        rename = "DocumentAboutToExpire",
-        skip_serializing_if = "Option::is_none"
-    )]
-    document_about_to_expire: Option<bool>,
-    #[serde(rename = "DocumentExpired", skip_serializing_if = "Option::is_none")]
-    document_expired: Option<bool>,
-    #[serde(
-        rename = "DocumentExpirationReset",
-        skip_serializing_if = "Option::is_none"
-    )]
-    document_expiration_reset: Option<bool>,
-    #[serde(
-        rename = "DocumentProcessingFailed",
-        skip_serializing_if = "Option::is_none"
-    )]
-    document_processing_failed: Option<bool>,
-    #[serde(
-        rename = "TemplateProcessingFailed",
-        skip_serializing_if = "Option::is_none"
-    )]
-    template_processing_failed: Option<bool>,
-    #[serde(
-        rename = "SignerWhatsappFailed",
-        skip_serializing_if = "Option::is_none"
-    )]
-    signer_whatsapp_failed: Option<bool>,
-    #[serde(
-        rename = "ContractRenewalNotice",
-        skip_serializing_if = "Option::is_none"
-    )]
-    contract_renewal_notice: Option<bool>,
-    #[serde(rename = "ContractExpiring", skip_serializing_if = "Option::is_none")]
-    contract_expiring: Option<bool>,
-    #[serde(rename = "ContractExpired", skip_serializing_if = "Option::is_none")]
-    contract_expired: Option<bool>,
-    #[serde(rename = "ContractRenewed", skip_serializing_if = "Option::is_none")]
-    contract_renewed: Option<bool>,
-    #[serde(rename = "SignerViewed", skip_serializing_if = "Option::is_none")]
-    signer_viewed: Option<bool>,
-    #[serde(rename = "SignerSigned", skip_serializing_if = "Option::is_none")]
-    signer_signed: Option<bool>,
-    #[serde(
-        rename = "SignerIdentityReviewRequired",
-        skip_serializing_if = "Option::is_none"
-    )]
-    signer_identity_review_required: Option<bool>,
-}
-impl UpdateNotificationPolicyEvents {
-    /// Start an empty partial update.
-    pub fn new() -> Self {
-        Self::default()
-    }
-    /// Enable or disable DocumentCompleted.
-    pub fn document_completed(mut self, enabled: bool) -> Self {
-        self.document_completed = Some(enabled);
-        self
-    }
-    /// Enable or disable SignerDeclined.
-    pub fn signer_declined(mut self, enabled: bool) -> Self {
-        self.signer_declined = Some(enabled);
-        self
-    }
-    /// Enable or disable DocumentCancelled.
-    pub fn document_cancelled(mut self, enabled: bool) -> Self {
-        self.document_cancelled = Some(enabled);
-        self
-    }
-    /// Enable or disable DocumentAboutToExpire.
-    pub fn document_about_to_expire(mut self, enabled: bool) -> Self {
-        self.document_about_to_expire = Some(enabled);
-        self
-    }
-    /// Enable or disable DocumentExpired.
-    pub fn document_expired(mut self, enabled: bool) -> Self {
-        self.document_expired = Some(enabled);
-        self
-    }
-    /// Enable or disable DocumentExpirationReset.
-    pub fn document_expiration_reset(mut self, enabled: bool) -> Self {
-        self.document_expiration_reset = Some(enabled);
-        self
-    }
-    /// Enable or disable DocumentProcessingFailed.
-    pub fn document_processing_failed(mut self, enabled: bool) -> Self {
-        self.document_processing_failed = Some(enabled);
-        self
-    }
-    /// Enable or disable TemplateProcessingFailed.
-    pub fn template_processing_failed(mut self, enabled: bool) -> Self {
-        self.template_processing_failed = Some(enabled);
-        self
-    }
-    /// Enable or disable SignerWhatsappFailed.
-    pub fn signer_whatsapp_failed(mut self, enabled: bool) -> Self {
-        self.signer_whatsapp_failed = Some(enabled);
-        self
-    }
-    /// Enable or disable ContractRenewalNotice.
-    pub fn contract_renewal_notice(mut self, enabled: bool) -> Self {
-        self.contract_renewal_notice = Some(enabled);
-        self
-    }
-    /// Enable or disable ContractExpiring.
-    pub fn contract_expiring(mut self, enabled: bool) -> Self {
-        self.contract_expiring = Some(enabled);
-        self
-    }
-    /// Enable or disable ContractExpired.
-    pub fn contract_expired(mut self, enabled: bool) -> Self {
-        self.contract_expired = Some(enabled);
-        self
-    }
-    /// Enable or disable ContractRenewed.
-    pub fn contract_renewed(mut self, enabled: bool) -> Self {
-        self.contract_renewed = Some(enabled);
-        self
-    }
-    /// Enable or disable SignerViewed.
-    pub fn signer_viewed(mut self, enabled: bool) -> Self {
-        self.signer_viewed = Some(enabled);
-        self
-    }
-    /// Enable or disable SignerSigned.
-    pub fn signer_signed(mut self, enabled: bool) -> Self {
-        self.signer_signed = Some(enabled);
-        self
-    }
-    /// Enable or disable SignerIdentityReviewRequired.
-    pub fn signer_identity_review_required(mut self, enabled: bool) -> Self {
-        self.signer_identity_review_required = Some(enabled);
-        self
-    }
-    /// Whether no preference was supplied.
-    pub fn is_empty(&self) -> bool {
-        self.document_completed.is_none()
-            && self.signer_declined.is_none()
-            && self.document_cancelled.is_none()
-            && self.document_about_to_expire.is_none()
-            && self.document_expired.is_none()
-            && self.document_expiration_reset.is_none()
-            && self.document_processing_failed.is_none()
-            && self.template_processing_failed.is_none()
-            && self.signer_whatsapp_failed.is_none()
-            && self.contract_renewal_notice.is_none()
-            && self.contract_expiring.is_none()
-            && self.contract_expired.is_none()
-            && self.contract_renewed.is_none()
-            && self.signer_viewed.is_none()
-            && self.signer_signed.is_none()
-            && self.signer_identity_review_required.is_none()
+partial_bool_update! {
+    /// Partial workspace event policy. Omitted keys remain unchanged.
+    pub struct UpdateNotificationPolicyEvents {
+        document_completed => "Enable or disable DocumentCompleted.",
+        signer_declined => "Enable or disable SignerDeclined.",
+        document_cancelled => "Enable or disable DocumentCancelled.",
+        document_about_to_expire => "Enable or disable DocumentAboutToExpire.",
+        document_expired => "Enable or disable DocumentExpired.",
+        document_expiration_reset => "Enable or disable DocumentExpirationReset.",
+        document_processing_failed => "Enable or disable DocumentProcessingFailed.",
+        template_processing_failed => "Enable or disable TemplateProcessingFailed.",
+        signer_whatsapp_failed => "Enable or disable SignerWhatsappFailed.",
+        contract_renewal_notice => "Enable or disable ContractRenewalNotice.",
+        contract_expiring => "Enable or disable ContractExpiring.",
+        contract_expired => "Enable or disable ContractExpired.",
+        contract_renewed => "Enable or disable ContractRenewed.",
+        signer_viewed => "Enable or disable SignerViewed.",
+        signer_signed => "Enable or disable SignerSigned.",
+        signer_identity_review_required => "Enable or disable SignerIdentityReviewRequired.",
     }
 }
 
@@ -753,7 +588,7 @@ impl AccountApi<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"account-id","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"VerificationIdDocumentFaceMatchBasic":false,"WhatsappNotification":true,"VerificationBypass":false,"Embed":false}}}
+    /// {"status":200,"message":"","data":{"id":"acc_1234567890abcdef12345678","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"VerificationIdDocumentFaceMatchBasic":false,"WhatsappNotification":true,"VerificationBypass":false,"Embed":false}}}
     /// ```
     pub async fn get_with_signing_features(&self) -> Result<Account> {
         let path = self.http.path(&["accounts", &self.account_id])?;

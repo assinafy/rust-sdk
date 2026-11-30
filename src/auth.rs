@@ -10,22 +10,20 @@ use reqwest::header::AUTHORIZATION;
 pub enum Auth {
     /// API key sent as `X-Api-Key`. Use for server-to-server integrations.
     ApiKey(String),
-    /// Bearer token sent as `Authorization: Bearer <token>`. Returned by
-    /// [`AuthApi::login`](crate::resources::AuthApi::login) or
-    /// [`OAuthApi::token`](crate::resources::OAuthApi::token).
+    /// Bearer token sent as `Authorization: Bearer <token>`, such as an access
+    /// token returned by [`OAuthApi::token`](crate::resources::OAuthApi::token).
     Bearer(String),
     /// Bearer token sent as the `?access-token=<token>` query parameter.
     ///
-    /// Prefer [`Auth::Bearer`] for new integrations. This variant exists for
-    /// endpoints and deployments that rely on the URL-parameter form documented
-    /// by the API. OAuth access tokens are refused here: send them with
-    /// [`Auth::Bearer`].
+    /// Prefer [`Auth::Bearer`] for new integrations. This variant sends the
+    /// URL-parameter form documented by the API. The API refuses OAuth access tokens in this form: send them
+    /// with [`Auth::Bearer`].
     AccessToken(String),
     /// Signer access code sent as the `?signer-access-code=<code>` query
     /// parameter. Used by signer-facing endpoints.
     AccessCode(String),
     /// No credential. Only valid for the handful of public endpoints
-    /// (e.g. `/login`, `/documents/{hash}/verify`).
+    /// (e.g. `/documents/{hash}/verify`).
     #[default]
     None,
 }

@@ -72,10 +72,7 @@ pub use tag::Tag;
 pub use template::{
     Template, TemplateField, TemplatePage, TemplateRole, TemplateStatus, TemplateTagRef,
 };
-pub use user::{
-    LoginResult, MfaMethod, MfaStatus, NotificationPreferences, PushPreferences, RecoveryCodes,
-    SelfUser, TotpEnrollment, UserAccount, UserProfile,
-};
+pub use user::{NotificationPreferences, PushPreferences, SelfUser, UserAccount, UserProfile};
 pub use webhook::{
     WebhookDispatch, WebhookDispatchKind, WebhookEndpoint, WebhookEndpointSecret, WebhookEvent,
     WebhookEventTypeInfo, WebhookSubscription,

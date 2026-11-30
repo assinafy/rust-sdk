@@ -4,7 +4,9 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use bytes::Bytes;
 use reqwest::header::{ACCEPT, HeaderMap, LOCATION};
+use reqwest::multipart::{Form, Part};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,8 @@ use crate::pagination::{Page, PaginationMeta, header_number};
 /// raw JSON body instead.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Envelope<T> {
-    /// Echo of the HTTP status code.
+    /// Echo of the HTTP status code (`0` when the body omits it).
+    #[serde(default)]
     pub status: u16,
     /// Optional message (often empty on success).
     #[serde(default)]
@@ -54,7 +57,7 @@ pub(crate) fn transport(
 /// supplied. They carry single-use secrets, so on top of never following a
 /// redirect it never resends a request — not even the HTTP/2 refusals reqwest
 /// otherwise retries by default.
-fn oauth_transport(
+fn single_send_client(
     user_agent: &str,
     timeout: Duration,
     connect_timeout: Duration,
@@ -67,7 +70,7 @@ pub(crate) struct HttpClient {
     inner: reqwest::Client,
     /// Credential-free single-send transport, built on first isolated request
     /// and shared by clones.
-    oauth: Arc<OnceLock<reqwest::Client>>,
+    single_send: Arc<OnceLock<reqwest::Client>>,
     timeout: Duration,
     connect_timeout: Duration,
     base: Arc<Url>,
@@ -97,7 +100,7 @@ impl HttpClient {
     ) -> Self {
         HttpClient {
             inner: client,
-            oauth: Arc::default(),
+            single_send: Arc::default(),
             timeout,
             connect_timeout,
             base: Arc::new(base.as_url()),
@@ -117,14 +120,8 @@ impl HttpClient {
 
     pub(crate) fn with_auth(&self, auth: Auth) -> Self {
         HttpClient {
-            inner: self.inner.clone(),
-            oauth: self.oauth.clone(),
-            timeout: self.timeout,
-            connect_timeout: self.connect_timeout,
-            base: self.base.clone(),
             auth: Arc::new(auth),
-            user_agent: self.user_agent.clone(),
-            restrict_custom_transport_auth: self.restrict_custom_transport_auth,
+            ..self.clone()
         }
     }
 
@@ -262,14 +259,6 @@ impl HttpClient {
         Ok(self.unauthenticated(&self.inner, method, self.url(path)?))
     }
 
-    /// Build an OAuth token or revocation `POST`, which carries single-use
-    /// secrets in its body, on the SDK-owned OAuth transport: never the
-    /// caller's client, never a redirect, never a second send. No credential
-    /// is applied; the OAuth client identifies itself in the body.
-    pub(crate) fn request_oauth(&self, path: &str) -> Result<RequestBuilder> {
-        self.request_single_send_public(Method::POST, path)
-    }
-
     /// Send single-use secrets without credentials, redirects or retries,
     /// independently of any caller-supplied transport.
     pub(crate) fn request_single_send_public(
@@ -282,16 +271,17 @@ impl HttpClient {
     }
 
     fn single_send_transport(&self) -> Result<&reqwest::Client> {
-        let oauth = match self.oauth.get() {
-            Some(oauth) => oauth,
+        let client = match self.single_send.get() {
+            Some(client) => client,
             None => {
-                let oauth = oauth_transport(&self.user_agent, self.timeout, self.connect_timeout)
-                    .build()
-                    .map_err(|e| Error::Config(format!("failed to build http client: {e}")))?;
-                self.oauth.get_or_init(|| oauth)
+                let built =
+                    single_send_client(&self.user_agent, self.timeout, self.connect_timeout)
+                        .build()
+                        .map_err(|e| Error::Config(format!("failed to build http client: {e}")))?;
+                self.single_send.get_or_init(|| built)
             }
         };
-        Ok(oauth)
+        Ok(client)
     }
 
     fn unauthenticated(
@@ -594,9 +584,93 @@ fn map_error(status: StatusCode, headers: Option<&HeaderMap>, body: &[u8]) -> Er
     })
 }
 
+/// Document and template source files: PDF (the default), DOC, DOCX, ODT.
+pub(crate) const DOCUMENT_TYPES: &[(&str, &str)] = &[
+    ("pdf", "application/pdf"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("odt", "application/vnd.oasis.opendocument.text"),
+];
+
+/// Logo images: PNG (the default) or JPEG.
+pub(crate) const IMAGE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+];
+
+/// The single multipart `file` part shared by the upload request types.
+///
+/// The MIME type comes from the file name's extension when it belongs to the
+/// upload's family (`types`), and otherwise from the family's first entry;
+/// `content_type` on the public types overrides it.
+pub(crate) struct FilePart {
+    filename: String,
+    pub(crate) mime: String,
+    bytes: Bytes,
+}
+
+impl FilePart {
+    pub(crate) fn new(filename: String, bytes: Bytes, types: &[(&str, &str)]) -> Self {
+        let extension = filename
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase());
+        let mime = types
+            .iter()
+            .find(|(ext, _)| extension.as_deref() == Some(*ext))
+            .unwrap_or(&types[0])
+            .1;
+        FilePart {
+            filename,
+            mime: mime.to_owned(),
+            bytes,
+        }
+    }
+
+    pub(crate) async fn read(path: &std::path::Path, types: &[(&str, &str)]) -> Result<Self> {
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::Config(format!("invalid filename: {}", path.display())))?
+            .to_owned();
+        let bytes = tokio::fs::read(path).await?;
+        Ok(FilePart::new(filename, bytes.into(), types))
+    }
+
+    pub(crate) fn into_form(self) -> Result<Form> {
+        let part = Part::stream(self.bytes)
+            .file_name(self.filename)
+            .mime_str(&self.mime)
+            .map_err(|e| Error::Config(format!("invalid mime `{}`: {e}", self.mime)))?;
+        Ok(Form::new().part("file", part))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn file_part_mime_follows_the_extension_within_its_family() {
+        let mime = |name: &str, types| FilePart::new(name.into(), Default::default(), types).mime;
+        assert_eq!(mime("contract.PDF", DOCUMENT_TYPES), "application/pdf");
+        assert_eq!(mime("contract.doc", DOCUMENT_TYPES), "application/msword");
+        assert!(mime("contract.docx", DOCUMENT_TYPES).ends_with("wordprocessingml.document"));
+        assert_eq!(
+            mime("contract.odt", DOCUMENT_TYPES),
+            "application/vnd.oasis.opendocument.text"
+        );
+        assert_eq!(mime("contract.jpg", DOCUMENT_TYPES), "application/pdf");
+        assert_eq!(mime("contract", DOCUMENT_TYPES), "application/pdf");
+        assert_eq!(mime("logo.jpeg", IMAGE_TYPES), "image/jpeg");
+        assert_eq!(mime("logo.JPG", IMAGE_TYPES), "image/jpeg");
+        assert_eq!(mime("logo.pdf", IMAGE_TYPES), "image/png");
+        assert_eq!(mime("archive.tar.gz", IMAGE_TYPES), "image/png");
+    }
 
     // `map_error` is private, so its route-miss vs resource-miss merge logic
     // (the behavior `ApiError::data`'s doc comment promises) can only be
@@ -858,19 +932,23 @@ mod tests {
         const SECRET: &str = "sentinel-response-secret";
         let headers = HeaderMap::new();
         let envelope = format!(
-            r#"{{"status":200,"message":"","data":{{"access_token":"{SECRET}","user":null,"accounts":[]}}}}"#
+            r#"{{"status":200,"message":"","data":{{"access_token":"{SECRET}","expires_in":"soon"}}}}"#
         );
-        let direct = format!(r#"{{"access_token":"{SECRET}","user":null,"accounts":[]}}"#);
+        let direct = format!(r#"{{"access_token":"{SECRET}","expires_in":"soon"}}"#);
 
         let errors = [
-            decode_envelope::<crate::models::LoginResult>(
+            decode_envelope::<crate::models::TokenResponse>(
                 StatusCode::OK,
                 &headers,
                 envelope.as_bytes(),
             )
             .unwrap_err(),
-            decode_data::<crate::models::LoginResult>(StatusCode::OK, &headers, direct.as_bytes())
-                .unwrap_err(),
+            decode_data::<crate::models::TokenResponse>(
+                StatusCode::OK,
+                &headers,
+                direct.as_bytes(),
+            )
+            .unwrap_err(),
         ];
 
         for error in errors {
@@ -929,12 +1007,12 @@ mod tests {
             timeout,
             false,
         );
-        // The production OAuth transport, speaking HTTP/2 without TLS.
-        let oauth = oauth_transport("assinafy-test", timeout, timeout)
+        // The single-send OAuth transport, speaking HTTP/2 without TLS.
+        let single_send = single_send_client("assinafy-test", timeout, timeout)
             .http2_prior_knowledge()
             .build()
             .unwrap();
-        http.oauth.set(oauth).unwrap();
+        http.single_send.set(single_send).unwrap();
         let refresh =
             crate::resources::TokenRequest::refresh_token("client-id", "sentinel-refresh");
         assert!(matches!(

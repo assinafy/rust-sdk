@@ -5,8 +5,8 @@
 //!
 //! The SDK is organised around a single [`Client`] that exposes a resource
 //! module per API surface — accounts, signers, documents, envelopes, embedded
-//! signing, assignments, templates, contracts, tags, fields, webhooks, activities, API keys, OAuth, and
-//! authentication helpers. Every call is `async`, returns a strongly-typed [`Result`], and
+//! signing, assignments, templates, contracts, tags, fields, webhooks, activities and OAuth.
+//! Every call is `async`, returns a strongly-typed [`Result`], and
 //! unwraps the API's `{ status, message, data }` response envelope. OAuth
 //! metadata and token responses use flat objects.
 //!
@@ -43,9 +43,8 @@
 //!
 //! * [`Auth::ApiKey`] — sent as the `X-Api-Key` header (recommended for
 //!   server-to-server use).
-//! * [`Auth::Bearer`] — sent as `Authorization: Bearer <token>`, for tokens
-//!   obtained from [`AuthApi::login`](crate::resources::AuthApi::login) or
-//!   from the OAuth flow below.
+//! * [`Auth::Bearer`] — sent as `Authorization: Bearer <token>`, for access
+//!   tokens obtained from the OAuth flow below.
 //! * [`Auth::AccessToken`] — sent as the documented `?access-token=...` query
 //!   parameter when that legacy form is required.
 //! * [`Auth::AccessCode`] — sent as the `?signer-access-code=...` query
@@ -61,11 +60,11 @@
 //! carries only the scopes the user approved and is used as [`Auth::Bearer`].
 //! [`OAuthApi`](crate::resources::OAuthApi) covers discovery, the
 //! authorization URL, the code exchange, refresh, revocation and OpenID
-//! Connect userinfo. These endpoints are served by production only.
+//! Connect userinfo.
 //!
 //! ## Environments
 //!
-//! Requests go to production by default. Point at another deployment with
+//! Requests go to production by default. Point at another API base URL with
 //! [`BaseUrl::custom`](BaseUrl::custom):
 //!
 //! ```

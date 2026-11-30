@@ -114,8 +114,8 @@ impl UpdateTagBody {
 
 /// Builder for `GET /accounts/{account_id}/tags`.
 ///
-/// Search is supported everywhere. Pagination and sorting are compatibility
-/// controls that deployments may ignore.
+/// Search is part of the published contract. Pagination and sorting are
+/// compatibility controls outside it that the API may ignore.
 #[derive(Debug)]
 pub struct ListTagsRequest<'a> {
     http: &'a HttpClient,
@@ -152,6 +152,8 @@ impl<'a> ListTagsRequest<'a> {
     }
 
     /// Execute the request.
+    ///
+    /// `GET /accounts/{account_id}/tags`.
     ///
     /// # Request payload
     ///

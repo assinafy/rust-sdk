@@ -161,7 +161,7 @@ impl<'a> PublicApi<'a> {
     /// }
     /// ```
     ///
-    /// Older deployments may instead return the reduced legacy fields
+    /// The API may instead return the reduced legacy fields
     /// `page_count` and `created_by`; [`PublicDocument`] accepts both shapes.
     pub async fn document<S: AsRef<str>>(&self, document_id: S) -> Result<PublicDocument> {
         let path = self

@@ -2,63 +2,44 @@
 //!
 //! Templates are reusable documents with predefined roles and field
 //! placements. The core operations list templates, create documents, and
-//! estimate cost. Compatibility CRUD and page-download methods are also
-//! available; deployments can disable those routes.
+//! estimate cost. Template CRUD by id and page download are also wrapped;
+//! the API serves them outside the published contract.
 
 use std::path::Path;
 
 use bytes::Bytes;
 use reqwest::Method;
-use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::http::HttpClient;
+use crate::http::{DOCUMENT_TYPES, FilePart, HttpClient};
 use crate::models::{CostEstimate, Document, Template};
 use crate::pagination::Page;
 
 /// Multipart body for creating a template from a source file
 /// (`POST /accounts/{account_id}/templates`).
-pub struct CreateTemplateRequest {
-    filename: String,
-    mime: String,
-    bytes: Bytes,
-}
+///
+/// The part's MIME type follows the file name's extension (`.pdf`, `.doc`,
+/// `.docx`, `.odt`) and defaults to `application/pdf`.
+pub struct CreateTemplateRequest(FilePart);
 
 impl CreateTemplateRequest {
-    /// Construct from in-memory bytes (a PDF).
+    /// Construct from in-memory bytes.
     pub fn from_bytes<S: Into<String>>(filename: S, bytes: impl Into<Bytes>) -> Self {
-        Self {
-            filename: filename.into(),
-            mime: "application/pdf".to_string(),
-            bytes: bytes.into(),
-        }
+        Self(FilePart::new(filename.into(), bytes.into(), DOCUMENT_TYPES))
     }
 
     /// Construct by reading a local file.
     pub async fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let p = path.as_ref();
-        let filename = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::Config(format!("invalid filename: {}", p.display())))?
-            .to_owned();
-        let bytes = tokio::fs::read(p).await?;
-        Ok(Self::from_bytes(filename, bytes))
+        FilePart::read(path.as_ref(), DOCUMENT_TYPES)
+            .await
+            .map(Self)
     }
 
-    /// Override the MIME type (defaults to `application/pdf`).
+    /// Override the MIME type inferred from the file name.
     pub fn content_type<S: Into<String>>(mut self, mime: S) -> Self {
-        self.mime = mime.into();
+        self.0.mime = mime.into();
         self
-    }
-
-    fn into_form(self) -> Result<Form> {
-        let part = Part::stream(self.bytes)
-            .file_name(self.filename)
-            .mime_str(&self.mime)
-            .map_err(|e| Error::Config(format!("invalid mime `{}`: {e}", self.mime)))?;
-        Ok(Form::new().part("file", part))
     }
 }
 
@@ -82,7 +63,7 @@ impl<'a> ListTemplatesRequest<'a> {
         self
     }
 
-    /// Results per page.
+    /// Results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -94,19 +75,19 @@ impl<'a> ListTemplatesRequest<'a> {
         self
     }
 
-    /// Sort expression.
+    /// Compatibility sort expression outside the published contract; the API may ignore it.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
     }
 
-    /// Compatibility filter by template status. Deployments may ignore it.
+    /// Compatibility filter by template status outside the published contract; the API may ignore it.
     pub fn status<S: Into<String>>(mut self, status: S) -> Self {
         self.status = Some(status.into());
         self
     }
 
-    /// Compatibility filter by tag IDs. Deployments may ignore it.
+    /// Compatibility filter by tag IDs outside the published contract; the API may ignore it.
     pub fn tags<I, S>(mut self, tags: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -129,7 +110,7 @@ impl<'a> ListTemplatesRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "-created_at", "status": "Active", "tags": "tag_example_1,tag_example_2"}
+    /// {"page": 1, "per-page": 20, "search": "contract"}
     /// ```
     ///
     /// # Response payload
@@ -141,7 +122,7 @@ impl<'a> ListTemplatesRequest<'a> {
     ///     "name": "service-agreement.pdf",
     ///     "document_name": "Service Agreement",
     ///     "message": "Please review and sign.",
-    ///     "status": "Ready",
+    ///     "status": "ready",
     ///     "pages": [
     ///       { "id": "103b03b8c1a0", "number": 1, "height": 1651, "width": 1275,
     ///         "download_url": "https://api.example.invalid/v1/accounts/102d25a4a1b2c3d4e5f60718/templates/103b03b8e5f14a2c9d7e0011a2b3/pages/103b03b8c1a0d2e3f4a5b6c7d8e9/download" }
@@ -229,9 +210,10 @@ pub struct TemplateDocumentSigner {
     /// Contact information used when resolving or creating a signer by email.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub whatsapp_phone_number: Option<String>,
-    /// Verification method override. `DigitalCertificate` is valid only for a
-    /// template role without placed signer fields, because that produces a
-    /// virtual assignment.
+    /// Verification method override. `DigitalCertificate` is refused when the
+    /// template has placed signer fields, because certificate signers sign
+    /// only virtual assignments; the signer must be alone in its signing step
+    /// and have a CPF or CNPJ in `government_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_method: Option<crate::models::VerificationMethod>,
     /// Notification method overrides.
@@ -318,8 +300,10 @@ impl TemplateDocumentSigner {
         self
     }
 
-    /// Set the verification method. `DigitalCertificate` requires a template
-    /// role without placed signer fields (a virtual assignment).
+    /// Set the verification method. `DigitalCertificate` is refused when the
+    /// template has placed signer fields (certificate signers sign only
+    /// virtual assignments); the signer must be alone in its signing step and
+    /// have a CPF or CNPJ in `government_id`.
     pub fn verification_method(mut self, method: crate::models::VerificationMethod) -> Self {
         self.verification_method = Some(method);
         self
@@ -603,8 +587,8 @@ impl<'a> TemplatesApi<'a> {
 
     /// Retrieve a template by ID.
     ///
-    /// `GET /accounts/{account_id}/templates/{template_id}`. This compatibility
-    /// route can be disabled by a deployment. Its response includes
+    /// `GET /accounts/{account_id}/templates/{template_id}`. This route is
+    /// outside the published contract. Its response includes
     /// `default_document_tags` and per-page `fields`.
     ///
     /// # Request payload
@@ -620,7 +604,7 @@ impl<'a> TemplatesApi<'a> {
     ///   "name": "service-agreement.pdf",
     ///   "document_name": "service-agreement.pdf",
     ///   "message": null,
-    ///   "status": "Ready",
+    ///   "status": "ready",
     ///   "pages": [
     ///     { "id": "103b07167080eeee6abb709dfa0e", "number": 1,
     ///       "height": 1651, "width": 1275,
@@ -652,8 +636,8 @@ impl<'a> TemplatesApi<'a> {
     /// Create a template from a source file.
     ///
     /// `POST /accounts/{account_id}/templates` using `multipart/form-data` with
-    /// one `file` part. This compatibility route can be disabled by a
-    /// deployment.
+    /// one `file` part. This route is outside the published
+    /// contract.
     ///
     /// ```no_run
     /// # use assinafy::{Client, resources::CreateTemplateRequest};
@@ -679,7 +663,7 @@ impl<'a> TemplatesApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": {
     ///   "resource": "template", "id": "103b03b8e5f14a2c9d7e0011a2b3", "name": "agreement.pdf",
-    ///   "document_name": "agreement.pdf", "message": null, "status": "Uploaded",
+    ///   "document_name": "agreement.pdf", "message": null, "status": "uploaded",
     ///   "pages": [],
     ///   "roles": [ { "id": "103b03b8f1e2d3c4b5a697887766", "name": "TemplateEditor",
     ///     "assignment_type": "Editor", "created_at": "2026-07-20T18:06:41Z",
@@ -692,15 +676,15 @@ impl<'a> TemplatesApi<'a> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "templates"])?;
-        let form = file.into_form()?;
+        let form = file.0.into_form()?;
         let req = self.http.request(Method::POST, &path)?.multipart(form);
         self.http.send_data(req).await
     }
 
     /// Rename/update a template's metadata.
     ///
-    /// `PUT /accounts/{account_id}/templates/{template_id}`. This compatibility
-    /// route can be disabled by a deployment. It accepts a serializable JSON
+    /// `PUT /accounts/{account_id}/templates/{template_id}`. This route is
+    /// outside the published contract. It accepts a serializable JSON
     /// body such as `{ "name": "Updated template name" }`.
     ///
     /// # Request payload
@@ -718,7 +702,7 @@ impl<'a> TemplatesApi<'a> {
     ///   "name": "Updated template name",
     ///   "document_name": "service-agreement.pdf",
     ///   "message": null,
-    ///   "status": "Ready",
+    ///   "status": "ready",
     ///   "pages": [],
     ///   "roles": [],
     ///   "tags": [],
@@ -744,8 +728,8 @@ impl<'a> TemplatesApi<'a> {
 
     /// Delete a template.
     ///
-    /// `DELETE /accounts/{account_id}/templates/{template_id}`. This
-    /// compatibility route can be disabled by a deployment.
+    /// `DELETE /accounts/{account_id}/templates/{template_id}`. This route
+    /// is outside the published contract.
     ///
     /// # Request payload
     ///
@@ -770,7 +754,7 @@ impl<'a> TemplatesApi<'a> {
     /// Download a rendered template page.
     ///
     /// `GET /accounts/{account_id}/templates/{template_id}/pages/{page_id}/download`.
-    /// This compatibility route can be disabled by a deployment.
+    /// This route is outside the published contract.
     ///
     /// # Response
     ///
@@ -879,13 +863,13 @@ impl<'a> TemplatesApi<'a> {
     /// Optional header: `Idempotency-Key: unique-document-key`.
     ///
     /// ```json
-    /// {"signers":[{"role_id":"role","id":"signer","embedded":true}],"max_total_credits":1.5}
+    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true}],"max_total_credits":1.5}
     /// ```
     ///
     /// # Response payload
     ///
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"document","name":"Contract.pdf","status":"uploaded"}}
+    /// {"status":200,"message":"","data":{"id":"103acccd24234c07858ffddf6d84","name":"Contract.pdf","status":"uploaded"}}
     /// ```
     pub async fn create_document_with_options<S: AsRef<str>>(
         &self,
@@ -1039,7 +1023,6 @@ mod tests {
             .signers([TemplateDocumentSigner::existing("role-id", "signer-id")]);
         assert!(validate_create_document(&valid).is_ok());
 
-        #[allow(deprecated)]
         let inline_fields = CreateDocumentFromTemplateBody::default()
             .signers([TemplateDocumentSigner::existing("role-id", "signer-id")
                 .email("user@example.invalid")]);

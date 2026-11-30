@@ -150,10 +150,20 @@ pub(crate) fn validate_credit_ceiling(ceiling: Option<f64>) -> Result<()> {
     Ok(())
 }
 
+/// Enforce the 2000-character limit shared by every decline route.
+pub(crate) fn validate_decline_reason(reason: &str) -> Result<()> {
+    if reason.chars().count() > 2000 {
+        return Err(Error::Validation(
+            "decline_reason must contain at most 2000 characters".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /documents/{document_id}/assignments` request body.
 ///
-/// New integrations should use `signers`. The `signer_ids` field remains
-/// available for legacy deployments that still accept that documented alias.
+/// New integrations should use `signers`. The `signer_ids` field is a legacy
+/// alias accepted by the API, not in the published contract.
 /// A signer using [`VerificationMethod::DigitalCertificate`] requires
 /// [`AssignmentMethod::Virtual`]; collect assignments contain placed fields,
 /// which the certificate flow cannot complete.
@@ -193,7 +203,8 @@ pub struct CreateAssignmentBody {
     /// Optional invitation message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// Legacy expiration timestamp field accepted by the API.
+    /// Compatibility expiration field accepted by the API but not in the
+    /// published contract. Prefer [`expires_at`](Self::expires_at).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expiration: Option<String>,
     /// Optional expiration timestamp (ISO-8601).
@@ -213,8 +224,8 @@ impl CreateAssignmentBody {
     /// Build a bulk request with one or more signer IDs.
     ///
     /// The IDs are serialized using the current `signers: [{ id }]` request
-    /// shape. Use [`CreateAssignmentBody::legacy_signer_ids`] only when an
-    /// older deployment specifically requires `signer_ids`.
+    /// shape. Use [`CreateAssignmentBody::legacy_signer_ids`] only when the
+    /// legacy `signer_ids` alias is specifically required.
     pub fn new<I, S>(method: AssignmentMethod, signer_ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -257,7 +268,8 @@ impl CreateAssignmentBody {
         self
     }
 
-    /// Set the legacy `expiration` timestamp used by collect assignment docs.
+    /// Set the compatibility `expiration` field, which is not in the published
+    /// contract. Prefer [`expires_at`](Self::expires_at).
     pub fn expiration<S: Into<String>>(mut self, ts: S) -> Self {
         self.expiration = Some(ts.into());
         self
@@ -267,6 +279,7 @@ impl CreateAssignmentBody {
     ///
     /// Equivalent to [`signers`](Self::signers), which accepts any
     /// `IntoIterator` rather than requiring a `Vec`.
+    #[deprecated(since = "3.12.0", note = "use `signers`")]
     pub fn with_signers(self, signers: Vec<CreateAssignmentSigner>) -> Self {
         self.signers(signers)
     }
@@ -282,7 +295,8 @@ impl CreateAssignmentBody {
         self
     }
 
-    /// Send signer IDs using the legacy `signer_ids` request field.
+    /// Send signer IDs using the legacy `signer_ids` alias, which the API
+    /// accepts but the published contract does not list.
     pub fn legacy_signer_ids<I, S>(mut self, signer_ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -520,7 +534,7 @@ impl<'a> ListAssignmentsRequest<'a> {
         self
     }
 
-    /// Results per page (server caps at 100).
+    /// Results per page: 20 by default, at most 50.
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -529,8 +543,9 @@ impl<'a> ListAssignmentsRequest<'a> {
     /// Execute the request.
     ///
     /// `GET /assignments` with optional `sort`, `page`, and `per-page` query
-    /// parameters. The SDK also sends the legacy `accountId`
-    /// parameter when the request came from [`AssignmentsApi::list`].
+    /// parameters. The `accountId` parameter names the workspace and is sent
+    /// when the request came from [`AssignmentsApi::list`]; it is required
+    /// unless the request uses an OAuth token.
     ///
     /// # Request payload
     ///
@@ -545,7 +560,9 @@ impl<'a> ListAssignmentsRequest<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": [
-    ///   { "id": "103033c9d2cec233bf65eea04999", "sender_email": "user@example.invalid",
+    ///   { "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///     "document_id": "103b041f599e7dcdbbbf3cb9382d", "created_at": "2026-11-24T12:00:00Z",
+    ///     "sender_email": "user@example.invalid",
     ///     "method": "virtual", "expires_at": null, "message": "Please sign",
     ///     "copy_receivers": [], "items": [],
     ///     "signers": [ { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Maria Silva",
@@ -591,12 +608,12 @@ impl<'a> AssignmentsApi<'a> {
         Self { http }
     }
 
-    /// List assignments using the legacy account context.
+    /// List a workspace's assignments, oldest first.
     ///
     /// `GET /assignments?accountId={account_id}`. Returns a builder that adds
-    /// optional pagination and sends the request. The `accountId` query
-    /// parameter is required by some deployments. Production callers should
-    /// prefer [`Self::list_current`], which follows the published contract.
+    /// optional sorting and pagination and sends the request. `accountId` is
+    /// the workspace ID and is required unless the request uses an OAuth
+    /// token; with one, use [`Self::list_current`].
     ///
     /// [`ListAssignmentsRequest::send`] documents the response payload and
     /// pagination headers.
@@ -618,9 +635,11 @@ impl<'a> AssignmentsApi<'a> {
         }
     }
 
-    /// List assignments for the authenticated user's current account.
+    /// List assignments for the workspace of an OAuth token.
     ///
-    /// `GET /assignments`, with the documented sort and pagination parameters.
+    /// `GET /assignments` without `accountId`, with the documented sort and
+    /// pagination parameters. The workspace is taken from the OAuth token; any
+    /// other credential must name it through [`Self::list`].
     /// [`ListAssignmentsRequest::send`] documents the response payload and
     /// pagination headers.
     ///
@@ -667,6 +686,7 @@ impl<'a> AssignmentsApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": {
     ///   "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///   "document_id": "103b041f599e7dcdbbbf3cb9382d", "created_at": "2026-11-24T12:00:00Z",
     ///   "sender_email": "user@example.invalid", "method": "virtual", "expires_at": null,
     ///   "message": "Please review and sign this contract.", "copy_receivers": [],
     ///   "signers": [ { "id": "19e6b92e7895332ed9708535d8c", "full_name": "Maria Silva",
@@ -801,8 +821,10 @@ impl<'a> AssignmentsApi<'a> {
     /// Extend an assignment's expiration deadline.
     ///
     /// `PUT /documents/{document_id}/assignments/{assignmentId}/reset-expiration`.
-    /// Pass `Some(timestamp)` to set a deadline. `None` sends
-    /// `expires_at: null` for compatibility with deployments that clear it.
+    /// Pass `Some(timestamp)` to set a deadline at least one hour ahead.
+    /// `None` sends `expires_at: null`, which removes the expiration; the key
+    /// itself is always sent because the API requires it. Not allowed once
+    /// the document is closed.
     ///
     /// # Request payload
     ///
@@ -814,7 +836,9 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
-    ///   "id": "103033c9d2cec233bf65eea04999", "sender_email": "user@example.invalid",
+    ///   "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///   "document_id": "103b041f599e7dcdbbbf3cb9382d", "created_at": "2026-11-24T12:00:00Z",
+    ///   "sender_email": "user@example.invalid",
     ///   "method": "virtual", "expires_at": "2026-12-31T23:59:59Z",
     ///   "message": "Please sign", "copy_receivers": [], "signers": [], "items": [],
     ///   "summary": { "signer_count": 1, "completed_count": 0, "signers": [] },
@@ -841,7 +865,7 @@ impl<'a> AssignmentsApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Extend an assignment using the production API's non-null timestamp.
+    /// Set an assignment's expiration to a timestamp.
     ///
     /// `PUT /documents/{document_id}/assignments/{assignmentId}/reset-expiration`
     /// with `{ "expires_at": "2026-12-31T23:59:59Z" }`. Returns the complete [`Assignment`]
@@ -862,7 +886,9 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
-    ///   "id": "assignment-id", "expires_at": "2026-12-31T23:59:59Z",
+    ///   "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
+    ///   "document_id": "103b041f599e7dcdbbbf3cb9382d", "created_at": "2026-11-24T12:00:00Z",
+    ///   "expires_at": "2026-12-31T23:59:59Z",
     ///   "signers": [], "items": [], "signing_urls": []
     /// } }
     /// ```
@@ -922,12 +948,18 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
-    ///   "documents": 1, "credits": 0, "needs_extra_document": false,
-    ///   "extra_document_cost": 0, "total_credits": 0,
-    ///   "breakdown": [], "document_balance": 80, "credit_balance": 0,
-    ///   "has_sufficient_resources": true, "blocking_reason": null,
-    ///   "message": null } }
+    ///   "total": 0.45,
+    ///   "breakdown": [ { "code": "NotificationWhatsapp", "name": "WhatsApp", "cost": 0.45 } ],
+    ///   "credit_balance": 10, "has_sufficient_credits": true } }
     /// ```
+    ///
+    /// A reminder uses no document, so this route answers with its own shape:
+    /// `total` rather than `total_credits`, and `has_sufficient_credits`.
+    /// [`CostEstimate::total_credits`] and
+    /// [`CostEstimate::has_sufficient_resources`] mirror those two values; the
+    /// document fields (`documents`, `needs_extra_document`,
+    /// `extra_document_cost`, `document_balance`) do not apply and keep their
+    /// defaults.
     pub async fn estimate_resend_cost<D: AsRef<str>, A: AsRef<str>, S: AsRef<str>>(
         &self,
         document_id: D,
@@ -962,11 +994,12 @@ impl<'a> AssignmentsApi<'a> {
     ///   { "sent_at": "2026-11-24T12:00:00Z",
     ///     "header": "Documento para assinatura: Contrato de Servico",
     ///     "body": "Olá, você tem um documento para assinar.",
-    ///     "buttons": [ { "text": "Abrir documento",
-    ///       "url": "https://app.assinafy.com.br/sign/103033c950d865a248a11c5cf96c" } ],
+    ///     "buttons": [ { "text": "Abrir documento" } ],
     ///     "phone_number": "+5511999990001", "signer_id": "103033c9cd9426bbbb78eccd2c79" } ]
     /// }
     /// ```
+    ///
+    /// Buttons carry only their `text`; the API strips button URLs.
     pub async fn whatsapp_notifications<D: AsRef<str>, A: AsRef<str>>(
         &self,
         document_id: D,
@@ -997,7 +1030,7 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
     /// ```
     pub async fn schedule(
         &self,
@@ -1091,6 +1124,7 @@ impl<'a> AssignmentsApi<'a> {
     /// Uses workspace authentication. Pass a name from the review's `images`:
     /// `document_front`, `document_back`, `document_pdf` or `face`. Once the review
     /// is decided, the API returns `404`. Returns bytes and the response content type.
+    /// Not available to third-party OAuth applications (`403`), whatever their scopes.
     ///
     /// # Request payload
     ///
@@ -1131,6 +1165,7 @@ impl<'a> AssignmentsApi<'a> {
     /// `pending_signature` or `pending_identity_review`. Approval allows certification
     /// after all signatures and reviews finish. Rejection cancels the document
     /// (`rejected_by_user`) and notifies all signers and copy receivers. The note is private.
+    /// Not available to third-party OAuth applications (`403`), whatever their scopes.
     ///
     /// # Request payload
     ///
@@ -1240,11 +1275,7 @@ impl<'a> AssignmentsApi<'a> {
         assignment_id: A,
         reason: R,
     ) -> Result<()> {
-        if reason.as_ref().chars().count() > 2000 {
-            return Err(Error::Validation(
-                "decline_reason must contain at most 2000 characters".into(),
-            ));
-        }
+        validate_decline_reason(reason.as_ref())?;
         let path = self.http.path(&[
             "documents",
             document_id.as_ref(),
@@ -1263,6 +1294,16 @@ impl<'a> AssignmentsApi<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decline_reason_is_limited_to_2000_characters() {
+        // Characters, not bytes: 2000 two-byte characters still pass.
+        assert!(validate_decline_reason(&"é".repeat(2000)).is_ok());
+        assert!(matches!(
+            validate_decline_reason(&"a".repeat(2001)),
+            Err(Error::Validation(_))
+        ));
+    }
 
     #[test]
     fn reset_expiration_none_serializes_null() {

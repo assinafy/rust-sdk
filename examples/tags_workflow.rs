@@ -15,7 +15,10 @@ async fn main() -> assinafy::Result<()> {
     let client = Client::builder().api_key(api_key).build()?;
     let tags = client.tags(&account_id);
 
-    let unique = format!("rust-sdk-demo-{}", uuid::Uuid::new_v4().simple());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let unique = format!("rust-sdk-demo-{nanos:x}");
     let created = tags
         .create(&CreateTagBody::new(&unique).color("3399ff"))
         .await?;

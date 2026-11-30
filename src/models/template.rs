@@ -129,7 +129,8 @@ impl fmt::Debug for TemplatePage {
 pub struct TemplateField {
     /// Placement identifier.
     pub id: String,
-    /// Field type identifier (signature, initial, text, etc.).
+    /// Field definition identifier. An `editor_fields[].field_id` sent when
+    /// creating a document from the template must match this value.
     pub field_id: String,
     /// Role identifier assigned to this field.
     pub role_id: String,
@@ -175,4 +176,27 @@ pub struct TemplateTagRef {
     /// Tag color, when included by the API.
     #[serde(default)]
     pub color: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TemplateStatus;
+
+    #[test]
+    fn status_decodes_contract_and_capitalized_casings() {
+        for (lower, capitalized, expected) in [
+            ("uploading", "Uploading", TemplateStatus::Uploading),
+            ("uploaded", "Uploaded", TemplateStatus::Uploaded),
+            ("processing", "Processing", TemplateStatus::Processing),
+            ("ready", "Ready", TemplateStatus::Ready),
+            ("failed", "Failed", TemplateStatus::Failed),
+        ] {
+            for wire in [lower, capitalized] {
+                let status: TemplateStatus =
+                    serde_json::from_value(serde_json::json!(wire)).unwrap();
+                assert_eq!(status, expected);
+                assert_eq!(status.as_str(), lower);
+            }
+        }
+    }
 }

@@ -12,8 +12,9 @@ use crate::pagination::Page;
 ///
 /// Only `full_name` is required by the API. `email`, `whatsapp_phone_number`
 /// and `government_id` are optional, but a signer needs an email or WhatsApp
-/// number to be notified or verified through that channel, and a CPF/CNPJ
-/// `government_id` to sign with a digital certificate.
+/// number to be notified or verified through that channel, and a
+/// `government_id` before any verification method that identifies the signer
+/// by CPF/CNPJ (digital certificate and identity-document verification).
 ///
 /// # Request payload
 ///
@@ -73,10 +74,16 @@ impl CreateSignerBody {
 /// Body for `PUT /accounts/{account_id}/signers/{signer_id}`. Any omitted
 /// field is left unchanged server-side.
 ///
-/// `full_name` can always be updated. Updating `email` or
-/// `whatsapp_phone_number` may return `400 Bad Request` if the signer has
-/// unverified, in-flight documents that use that verification channel; the
-/// error message names the offending document(s).
+/// `full_name` can always be updated but not cleared. The API clears `email`,
+/// `whatsapp_phone_number` and `government_id` on `""` or `null`; this body
+/// omits `None` fields, so set an empty string to clear one.
+///
+/// `email` and `whatsapp_phone_number` cannot be changed or cleared while the
+/// signer has *verified* that channel on an in-flight (not yet certificated)
+/// document: the API answers `400 Bad Request` naming the offending
+/// document(s). Unverified in-flight requests do not block the change; their
+/// access and verification codes are rotated, invalidating links and codes
+/// already sent, and the resend endpoint delivers the new ones.
 ///
 /// # Request payload
 ///
@@ -93,13 +100,15 @@ pub struct UpdateSignerBody {
     /// New full name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_name: Option<String>,
-    /// New email address.
+    /// New email address; an empty string clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// New WhatsApp phone number.
+    /// New WhatsApp phone number; an empty string clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub whatsapp_phone_number: Option<String>,
-    /// New CPF/CNPJ. The API normalizes it to digits only.
+    /// New CPF (11 digits) or CNPJ (14 characters, possibly alphanumeric);
+    /// an empty string clears it. Formatting is accepted and normalized on
+    /// save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub government_id: Option<String>,
 }
@@ -153,7 +162,7 @@ impl<'a> ListSignersRequest<'a> {
         self
     }
 
-    /// Results per page (server caps at 100).
+    /// Results per page: 20 by default, at most 50.
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -173,6 +182,8 @@ impl<'a> ListSignersRequest<'a> {
     }
 
     /// Execute the request.
+    ///
+    /// `GET /accounts/{account_id}/signers`.
     ///
     /// # Request payload
     ///
@@ -195,6 +206,7 @@ impl<'a> ListSignersRequest<'a> {
     ///       "full_name": "Maria Silva",
     ///       "email": "user@example.invalid",
     ///       "whatsapp_phone_number": null,
+    ///       "government_id": null,
     ///       "has_accepted_terms": false
     ///     }
     ///   ]
@@ -260,7 +272,8 @@ impl<'a> SignersApi<'a> {
     ///     "id": "19f805d5a8319e0a753d92a9f4f",
     ///     "full_name": "Maria Silva",
     ///     "email": "user@example.invalid",
-    ///     "whatsapp_phone_number": null,
+    ///     "whatsapp_phone_number": "+5548999990000",
+    ///     "government_id": null,
     ///     "has_accepted_terms": false
     ///   }
     /// }
@@ -315,6 +328,7 @@ impl<'a> SignersApi<'a> {
     ///     "full_name": "Example Signer",
     ///     "email": "user@example.invalid",
     ///     "whatsapp_phone_number": null,
+    ///     "government_id": null,
     ///     "has_accepted_terms": false
     ///   }
     /// }
@@ -354,6 +368,7 @@ impl<'a> SignersApi<'a> {
     ///     "full_name": "Maria Silva Atualizada",
     ///     "email": "user@example.invalid",
     ///     "whatsapp_phone_number": null,
+    ///     "government_id": null,
     ///     "has_accepted_terms": false
     ///   }
     /// }

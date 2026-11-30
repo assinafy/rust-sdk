@@ -539,11 +539,13 @@ impl<'a> FieldsApi<'a> {
     ///   "message": "",
     ///   "data": [
     ///     {
+    ///       "field_id": "102d25a48bf5816b9029b0ca6043",
     ///       "type": "cpf",
     ///       "success": true,
     ///       "error_message": ""
     ///     },
     ///     {
+    ///       "field_id": "102d25a48c0e2d4e79477d673896",
     ///       "type": "email",
     ///       "success": true,
     ///       "error_message": ""

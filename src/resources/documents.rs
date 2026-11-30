@@ -4,10 +4,9 @@ use std::path::Path;
 
 use bytes::Bytes;
 use reqwest::Method;
-use reqwest::multipart::{Form, Part};
 
 use crate::error::{Error, Result};
-use crate::http::HttpClient;
+use crate::http::{DOCUMENT_TYPES, FilePart, HttpClient};
 use crate::models::{
     ArtifactName, Document, DocumentSignerCapacity, DocumentStatusInfo, DocumentVerification,
     Signer, SignerNotificationHistory,
@@ -34,7 +33,7 @@ impl ListDocumentsRequest {
         self
     }
 
-    /// Results per page (server caps at 100).
+    /// Results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -46,7 +45,8 @@ impl ListDocumentsRequest {
         self
     }
 
-    /// Sort expression (e.g. `"-created_at"`).
+    /// Sort by `name` or `updated_at`, ascending; prefix with `-` for
+    /// descending (`-updated_at` is the default). Other values are ignored.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -64,7 +64,7 @@ impl ListDocumentsRequest {
         self
     }
 
-    /// Filter by one or more tag identifiers.
+    /// Filter by tag identifiers; only documents having all listed tags match.
     pub fn tags<I, S>(mut self, tags: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -147,7 +147,8 @@ impl SearchDocumentsRequest {
         self
     }
 
-    /// Sort by `name` or `updated_at`; prefix with `-` for descending order.
+    /// Sort by `name` or `updated_at`, ascending; prefix with `-` for
+    /// descending (`-updated_at` is the default). Other values are ignored.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -159,7 +160,7 @@ impl SearchDocumentsRequest {
         self
     }
 
-    /// Results per page (server caps at 100).
+    /// Results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -188,47 +189,29 @@ impl SearchDocumentsRequest {
 
 /// Body for `POST /accounts/{account_id}/documents` (multipart/form-data).
 ///
-/// The API requires a `file` part containing the PDF (≤ 25 MB, ≤ 2000 pages).
-pub struct UploadDocumentRequest {
-    filename: String,
-    mime: String,
-    bytes: Bytes,
-}
+/// The API requires a `file` part holding a PDF, DOC, DOCX or ODT file
+/// (≤ 25 MB, ≤ 2000 pages). The part's MIME type follows the file name's
+/// extension (`.pdf`, `.doc`, `.docx`, `.odt`) and defaults to
+/// `application/pdf`.
+pub struct UploadDocumentRequest(FilePart);
 
 impl UploadDocumentRequest {
     /// Construct from in-memory bytes.
     pub fn from_bytes<S: Into<String>>(filename: S, bytes: impl Into<Bytes>) -> Self {
-        UploadDocumentRequest {
-            filename: filename.into(),
-            mime: "application/pdf".to_string(),
-            bytes: bytes.into(),
-        }
+        Self(FilePart::new(filename.into(), bytes.into(), DOCUMENT_TYPES))
     }
 
     /// Construct by reading a local file.
     pub async fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let p = path.as_ref();
-        let filename = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::Config(format!("invalid filename: {}", p.display())))?
-            .to_owned();
-        let bytes = tokio::fs::read(p).await?;
-        Ok(UploadDocumentRequest::from_bytes(filename, bytes))
+        FilePart::read(path.as_ref(), DOCUMENT_TYPES)
+            .await
+            .map(Self)
     }
 
-    /// Override the MIME type (defaults to `application/pdf`).
+    /// Override the MIME type inferred from the file name.
     pub fn content_type<S: Into<String>>(mut self, mime: S) -> Self {
-        self.mime = mime.into();
+        self.0.mime = mime.into();
         self
-    }
-
-    fn into_form(self) -> Result<Form> {
-        let part = Part::stream(self.bytes)
-            .file_name(self.filename)
-            .mime_str(&self.mime)
-            .map_err(|e| Error::Config(format!("invalid mime `{}`: {e}", self.mime)))?;
-        Ok(Form::new().part("file", part))
     }
 }
 
@@ -367,7 +350,7 @@ impl<'a> DocumentsApi<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "-created_at", "status": "metadata_ready", "tags": "tag_example_1,tag_example_2", "method": "virtual"}
+    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "-updated_at", "envelope_id": "103e4af8c99c19de9cabda1d22c4", "status": "metadata_ready", "tags": "tag_example_1,tag_example_2", "method": "virtual"}
     /// ```
     ///
     /// # Response payload
@@ -408,8 +391,8 @@ impl<'a> DocumentsApi<'a> {
     /// a direct response so the SDK keeps working if the API ever returns the
     /// document object without the `{ status, message, data }` wrapper.
     ///
-    /// The request is `multipart/form-data` with a single `file` part (the PDF);
-    /// there is no JSON request body. A freshly uploaded document is returned in
+    /// The request is `multipart/form-data` with a single `file` part (a PDF,
+    /// DOC, DOCX or ODT file); there is no JSON request body. A freshly uploaded document is returned in
     /// status `"uploaded"` with only the `original` artifact and empty `pages`;
     /// the `thumbnail` artifact and `pages` appear once processing completes.
     ///
@@ -443,7 +426,7 @@ impl<'a> DocumentsApi<'a> {
         let path = self
             .http
             .path(&["accounts", account_id.as_ref(), "documents"])?;
-        let form = upload.into_form()?;
+        let form = upload.0.into_form()?;
         let req = self.http.request(Method::POST, &path)?.multipart(form);
         self.http.send_data(req).await
     }
@@ -527,7 +510,7 @@ impl<'a> DocumentsApi<'a> {
     /// # Response payload
     ///
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"document","name":"Contract.pdf","status":"metadata_ready","envelope_id":"envelope","envelope":{"id":"envelope","name":"Contract"}}}
+    /// {"status":200,"message":"","data":{"id":"103acccd24234c07858ffddf6d84","name":"Contract.pdf","status":"metadata_ready","envelope_id":"103e4af8c99c19de9cabda1d22c4","envelope":{"id":"103e4af8c99c19de9cabda1d22c4","name":"Contract"}}}
     /// ```
     pub async fn get_with_expand<S: AsRef<str>>(
         &self,
@@ -598,6 +581,41 @@ impl<'a> DocumentsApi<'a> {
         let path = self.http.path(&["documents", document_id.as_ref()])?;
         let req = self.http.request(Method::DELETE, &path)?;
         self.http.send_no_content(req).await
+    }
+
+    /// Cancel a document and keep it.
+    ///
+    /// `PUT /documents/{documentId}/cancel`. Accepts a document in
+    /// `pending_signature` or `pending_identity_review`; it moves to
+    /// `rejected_by_user`, its signers and owner are notified, the cancellation
+    /// is recorded, and the document, files and history remain.
+    /// [`delete`](Self::delete) runs this same cancel before deleting. A
+    /// document every signer has signed answers `409` with code
+    /// `DocumentClosed`; a document of an envelope that still has an open
+    /// document answers `409` with `EnvelopeOpen` (cancel the envelope or
+    /// remove the document from it instead). Any other status answers `400`.
+    ///
+    /// # Request payload
+    ///
+    /// No request body. Resource identifiers are supplied in the route.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// { "status": 200, "message": "", "data": {
+    ///   "resource": "document", "id": "103e4af8c99c19de9cabda1d22c4",
+    ///   "account_id": "acc_1234567890abcdef12345678", "template_id": null,
+    ///   "name": "Service agreement.pdf", "status": "rejected_by_user",
+    ///   "artifacts": {
+    ///     "original": "https://api.example.invalid/v1/documents/103e4af8c99c19de9cabda1d22c4/download/original" },
+    ///   "is_closed": true, "tags": [], "pages": [] } }
+    /// ```
+    pub async fn cancel<S: AsRef<str>>(&self, document_id: S) -> Result<Document> {
+        let path = self
+            .http
+            .path(&["documents", document_id.as_ref(), "cancel"])?;
+        let req = self.http.request(Method::PUT, &path)?;
+        self.http.send_envelope(req).await
     }
 
     /// Download an artifact (raw bytes + content type).
@@ -688,6 +706,52 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_download(req).await
     }
 
+    /// Download the thumbnail as it is in the signed document.
+    ///
+    /// `GET /documents/{document_id}/thumbnail?artifact=certificated`. Returns
+    /// the first page with its signatures and stamps. Only a certificated
+    /// document has this render (`404` otherwise), and only a workspace
+    /// credential may read it: a signer access code is refused locally.
+    ///
+    /// While the pages are being rendered the API waits up to 30 seconds and
+    /// then answers `503` with `Retry-After`; read the delay with
+    /// [`Error::retry_after`] and repeat the call.
+    ///
+    /// # Request payload
+    ///
+    /// No request body. The query is fixed:
+    ///
+    /// ```json
+    /// {"artifact": "certificated"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// Raw binary bytes; the response is not a JSON envelope. The returned tuple
+    /// contains the bytes and the server's `Content-Type` (or
+    /// `application/octet-stream` when absent).
+    ///
+    /// ```text
+    /// HTTP/1.1 200 OK
+    /// Content-Type: image/jpeg
+    /// Cache-Control: no-store
+    ///
+    /// <artifact bytes>
+    /// ```
+    pub async fn download_certificated_thumbnail<S: AsRef<str>>(
+        &self,
+        document_id: S,
+    ) -> Result<(Bytes, String)> {
+        let path = self
+            .http
+            .path(&["documents", document_id.as_ref(), "thumbnail"])?;
+        let req = self
+            .http
+            .request_workspace(Method::GET, &path)?
+            .query(&[("artifact", "certificated")]);
+        self.http.send_download(req).await
+    }
+
     /// Download a single document page as JPEG.
     ///
     /// `GET /documents/{document_id}/pages/{page_id}/download`.
@@ -730,6 +794,61 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_download(req).await
     }
 
+    /// Download a page as it is in the signed document.
+    ///
+    /// `GET /documents/{document_id}/pages/{page_id}/download?artifact=certificated`.
+    /// Returns the page with its signatures and stamps. Only a certificated
+    /// document has this render (`404` otherwise), and only a workspace
+    /// credential may read it: a signer access code is refused locally. The
+    /// certificate pages appended to the signed file have no page ID, and the
+    /// visible seal of a digital-certificate signature exists only in the
+    /// `pades` artifact.
+    ///
+    /// The first request renders the page with its neighbours, so it is slower
+    /// than later ones. While the pages are being rendered the API waits up to
+    /// 30 seconds and then answers `503` with `Retry-After`; read the delay
+    /// with [`Error::retry_after`] and repeat the call.
+    ///
+    /// # Request payload
+    ///
+    /// No request body. The query is fixed:
+    ///
+    /// ```json
+    /// {"artifact": "certificated"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// Raw binary bytes; the response is not a JSON envelope. The returned tuple
+    /// contains the bytes and the server's `Content-Type` (or
+    /// `application/octet-stream` when absent).
+    ///
+    /// ```text
+    /// HTTP/1.1 200 OK
+    /// Content-Type: image/jpeg
+    /// Cache-Control: no-store
+    ///
+    /// <artifact bytes>
+    /// ```
+    pub async fn download_certificated_page<D: AsRef<str>, P: AsRef<str>>(
+        &self,
+        document_id: D,
+        page_id: P,
+    ) -> Result<(Bytes, String)> {
+        let path = self.http.path(&[
+            "documents",
+            document_id.as_ref(),
+            "pages",
+            page_id.as_ref(),
+            "download",
+        ])?;
+        let req = self
+            .http
+            .request_workspace(Method::GET, &path)?
+            .query(&[("artifact", "certificated")]);
+        self.http.send_download(req).await
+    }
+
     /// Verify the authenticity of a document by its signature hash.
     ///
     /// `GET /documents/{signature_hash}/verify`. Requires no authentication.
@@ -749,6 +868,7 @@ impl<'a> DocumentsApi<'a> {
     ///   "agreement_code": "550E8400-E29B-41D4-A716-446655440000",
     ///   "status": "certificated", "page_count": "1", "signer_count": "1",
     ///   "completed_count": 1, "completed_at": "2026-07-19T19:27:44Z",
+    ///   "certificated_at": "2026-07-19T19:27:45Z",
     ///   "verified_at": "2026-07-19T19:27:46Z", "is_valid": true, "message": "" } }
     /// ```
     pub async fn verify<S: AsRef<str>>(&self, signature_hash: S) -> Result<DocumentVerification> {

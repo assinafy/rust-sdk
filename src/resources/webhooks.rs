@@ -25,13 +25,6 @@ const DEFAULT_EVENTS: [&str; 5] = [
     "document_processing_failed",
 ];
 
-fn default_events() -> Vec<String> {
-    DEFAULT_EVENTS
-        .iter()
-        .map(|event| (*event).to_string())
-        .collect()
-}
-
 /// Body for `PUT /accounts/{account_id}/webhooks/subscriptions`.
 ///
 /// # Request payload
@@ -67,7 +60,7 @@ impl RegisterWebhookBody {
         Self {
             url: url.into(),
             email: email.into(),
-            events: default_events(),
+            events: DEFAULT_EVENTS.map(String::from).to_vec(),
             is_active: true,
         }
     }
@@ -205,7 +198,7 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         self
     }
 
-    /// Results per page.
+    /// Results per page: 20 by default, at most 50.
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -241,13 +234,13 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         self
     }
 
-    /// Filter dispatches created at or after this Unix timestamp.
+    /// Only entries after this Unix timestamp.
     pub fn from_timestamp(mut self, from: i64) -> Self {
         self.from = Some(from);
         self
     }
 
-    /// Filter dispatches created at or before this Unix timestamp.
+    /// Only entries before this Unix timestamp.
     pub fn to_timestamp(mut self, to: i64) -> Self {
         self.to = Some(to);
         self
@@ -288,6 +281,7 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
     ///       "attempt": 1,
     ///       "kind": "scheduled",
     ///       "will_retry": false,
+    ///       "duration_ms": 184,
     ///       "http_status": 200,
     ///       "response_body": "{\"ok\": true}",
     ///       "error": null,
@@ -526,7 +520,9 @@ impl<'a> WebhooksApi<'a> {
     /// Find endpoints registered with exactly the supplied URL.
     ///
     /// `GET /accounts/{account_id}/webhooks/endpoints`. Uses the `account:read`
-    /// OAuth scope. Returns an empty list when the URL is not registered.
+    /// OAuth scope. Returns an empty list when the URL is not registered. An
+    /// empty URL fails locally with [`Error::Validation`]; use
+    /// [`list_endpoints`](Self::list_endpoints) to list every endpoint.
     ///
     /// # Request payload
     ///
@@ -550,11 +546,22 @@ impl<'a> WebhooksApi<'a> {
         &self,
         url: impl AsRef<str>,
     ) -> Result<Vec<WebhookEndpoint>> {
-        let req = self
-            .http
-            .request(Method::GET, &self.endpoint_path(&[])?)?
-            .query(&[("url", url.as_ref())]);
+        let req = self.by_url(Method::GET, url.as_ref())?;
         self.http.send_envelope(req).await
+    }
+
+    /// The `…/webhooks/endpoints?url=` request shared by the by-URL routes;
+    /// refuses an empty URL before sending.
+    fn by_url(&self, method: Method, url: &str) -> Result<reqwest::RequestBuilder> {
+        if url.trim().is_empty() {
+            return Err(Error::Validation(
+                "webhook endpoint URL must not be empty".into(),
+            ));
+        }
+        Ok(self
+            .http
+            .request(method, &self.endpoint_path(&[])?)?
+            .query(&[("url", url)]))
     }
 
     /// Register a webhook endpoint.
@@ -722,15 +729,7 @@ impl<'a> WebhooksApi<'a> {
     /// { "status": 200, "message": "", "data": [] }
     /// ```
     pub async fn delete_endpoint_by_url(&self, url: impl AsRef<str>) -> Result<()> {
-        if url.as_ref().trim().is_empty() {
-            return Err(Error::Validation(
-                "webhook endpoint URL must not be empty".into(),
-            ));
-        }
-        let req = self
-            .http
-            .request(Method::DELETE, &self.endpoint_path(&[])?)?
-            .query(&[("url", url.as_ref())]);
+        let req = self.by_url(Method::DELETE, url.as_ref())?;
         self.http.send_no_content(req).await
     }
 
@@ -765,8 +764,10 @@ impl<'a> WebhooksApi<'a> {
     /// Replace an endpoint's signing secret and return the new one.
     ///
     /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/secret/rotate`.
-    /// The old secret stops working immediately. Answers `400` when signing is
-    /// disabled. Requires the `webhooks:write` OAuth scope.
+    /// The old secret stops working immediately; use
+    /// [`rotate_endpoint_secret_with_overlap`](Self::rotate_endpoint_secret_with_overlap)
+    /// to keep it valid for 24 hours. Answers `400` when signing is disabled.
+    /// Requires the `webhooks:write` OAuth scope.
     ///
     /// # Request payload
     ///
@@ -785,7 +786,105 @@ impl<'a> WebhooksApi<'a> {
         &self,
         endpoint_id: S,
     ) -> Result<WebhookEndpointSecret> {
-        let path = self.endpoint_path(&[endpoint_id.as_ref(), "secret", "rotate"])?;
+        self.rotate_secret(endpoint_id.as_ref(), None).await
+    }
+
+    /// Replace an endpoint's signing secret, choosing whether the replaced
+    /// secret keeps signing deliveries beside the new one for 24 hours.
+    ///
+    /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/secret/rotate`.
+    /// With `keep_previous`, `webhook-signature` carries both signatures until
+    /// `previous_secret_expires_at`, so a receiver can switch secrets without
+    /// failing verification. Only the secret just replaced is kept: another
+    /// rotation retires any older one at once. Answers `400` when signing is
+    /// disabled. Requires the `webhooks:write` OAuth scope.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// { "keep_previous": true }
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// `previous_secret_expires_at` is present only with `keep_previous: true`.
+    ///
+    /// ```json
+    /// {
+    ///   "status": 200,
+    ///   "message": "",
+    ///   "data": {
+    ///     "secret": "whsec_ZXhhbXBsZS1yZWRhY3RlZC1zZWNyZXQ=",
+    ///     "previous_secret_expires_at": "2026-10-30T15:00:00Z"
+    ///   }
+    /// }
+    /// ```
+    pub async fn rotate_endpoint_secret_with_overlap(
+        &self,
+        endpoint_id: impl AsRef<str>,
+        keep_previous: bool,
+    ) -> Result<WebhookEndpointSecret> {
+        self.rotate_secret(endpoint_id.as_ref(), Some(keep_previous))
+            .await
+    }
+
+    /// `keep_previous: None` sends no body, leaving the server default.
+    async fn rotate_secret(
+        &self,
+        endpoint_id: &str,
+        keep_previous: Option<bool>,
+    ) -> Result<WebhookEndpointSecret> {
+        let path = self.endpoint_path(&[endpoint_id, "secret", "rotate"])?;
+        let mut req = self.http.request(Method::POST, &path)?;
+        if let Some(keep_previous) = keep_previous {
+            req = req.json(&serde_json::json!({ "keep_previous": keep_previous }));
+        }
+        self.http.send_envelope(req).await
+    }
+
+    /// Send one `webhook_test` delivery to an endpoint and return the entry
+    /// of that attempt.
+    ///
+    /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/test`.
+    /// The delivery is signed and sent like any other, to this endpoint only,
+    /// even while it is inactive or paused; it neither lifts a pause nor
+    /// counts toward one. Limited to ten tests per user every ten minutes
+    /// (`429` beyond that). Requires the `webhooks:write` OAuth scope.
+    ///
+    /// # Request payload
+    ///
+    /// No request body. Resource identifiers are supplied in the route.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {
+    ///   "status": 200,
+    ///   "message": "",
+    ///   "data": {
+    ///     "resource": "activity_dispatching_history",
+    ///     "id": "103a09cfce51319dd3b3f72ffcdf",
+    ///     "event": "webhook_test",
+    ///     "activity_id": 8630,
+    ///     "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
+    ///     "endpoint": "https://hooks.example.invalid/assinafy",
+    ///     "payload": { "id": 8630, "event": "webhook_test", "payload": null, "origin": null },
+    ///     "delivered": true,
+    ///     "webhook_id": "9f86d081884c7d659a2feaa0c55ad015",
+    ///     "attempt": 1,
+    ///     "kind": "manual",
+    ///     "will_retry": false,
+    ///     "duration_ms": 184,
+    ///     "http_status": 200,
+    ///     "response_body": "{\"ok\": true}",
+    ///     "error": null,
+    ///     "created_at": "2026-07-15T20:04:36Z",
+    ///     "updated_at": "2026-07-15T20:04:36Z"
+    ///   }
+    /// }
+    /// ```
+    pub async fn test_endpoint(&self, endpoint_id: impl AsRef<str>) -> Result<WebhookDispatch> {
+        let path = self.endpoint_path(&[endpoint_id.as_ref(), "test"])?;
         let req = self.http.request(Method::POST, &path)?;
         self.http.send_envelope(req).await
     }
@@ -865,6 +964,7 @@ impl<'a> WebhooksApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
+    ///     "resource": "activity_dispatching_history",
     ///     "id": "103a09cfce51319dd3b3f72ffcdf",
     ///     "event": "signature_requested",
     ///     "activity_id": 8629,
@@ -876,6 +976,7 @@ impl<'a> WebhooksApi<'a> {
     ///     "attempt": 2,
     ///     "kind": "manual",
     ///     "will_retry": false,
+    ///     "duration_ms": 184,
     ///     "http_status": 200,
     ///     "response_body": "{\"ok\": true}",
     ///     "error": null,
@@ -903,10 +1004,13 @@ pub const WEBHOOK_TIMESTAMP_TOLERANCE: Duration = Duration::from_secs(300);
 
 /// Verify a signed webhook delivery (Standard Webhooks).
 ///
-/// Pass the endpoint's `whsec_…` secret (from
-/// [`WebhooksApi::endpoint_secret`]), the `webhook-id`, `webhook-timestamp`
-/// and `webhook-signature` request headers, and the **raw** request body
-/// exactly as received. Returns `Ok(())` when one of the space-separated
+/// Pass the endpoint's `whsec_…` secret, the `webhook-id`,
+/// `webhook-timestamp` and `webhook-signature` request headers, and the
+/// **raw** request body exactly as received. The secret comes from
+/// [`WebhookEndpoint::secret`] when an endpoint is created or updated with
+/// signing enabled, from a rotation
+/// ([`WebhooksApi::rotate_endpoint_secret`]), or from
+/// [`WebhooksApi::endpoint_secret`], which OAuth applications cannot call. Returns `Ok(())` when one of the space-separated
 /// `v1,<signature>` entries matches the HMAC-SHA256 of
 /// `{webhook-id}.{webhook-timestamp}.{body}` and the timestamp is within
 /// [`WEBHOOK_TIMESTAMP_TOLERANCE`] of the local clock; otherwise
@@ -960,8 +1064,8 @@ fn verify_at(
         .and_then(|key| BASE64.decode(key).ok())
         .filter(|key| !key.is_empty())
         .ok_or_else(|| invalid("secret is not a whsec_ base64 key"))?;
+    let webhook_timestamp = webhook_timestamp.trim();
     let timestamp: u64 = webhook_timestamp
-        .trim()
         .parse()
         .map_err(|_| invalid("timestamp is not a Unix time"))?;
     if now.abs_diff(timestamp) > WEBHOOK_TIMESTAMP_TOLERANCE.as_secs() {
@@ -985,49 +1089,6 @@ fn verify_at(
     }
 }
 
-impl WebhooksApi<'_> {
-    /// Send one `webhook_test` delivery to this endpoint, even if inactive or paused.
-    /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/test`.
-    /// Requires `webhooks:write` for OAuth apps. Limited to ten tests per user per ten minutes.
-    /// # Request payload
-    /// No body. Account and endpoint identifiers are supplied in the route.
-    /// # Response payload
-    /// ```json
-    /// {"status":200,"message":"","data":{"id":"dispatch-id","event":"webhook_test","kind":"manual","endpoint_id":"endpoint-id","delivered":true}}
-    /// ```
-    pub async fn test_endpoint(&self, endpoint_id: impl AsRef<str>) -> Result<WebhookDispatch> {
-        let path = self.endpoint_path(&[endpoint_id.as_ref(), "test"])?;
-        let req = self.http.request(Method::POST, &path)?;
-        self.http.send_envelope(req).await
-    }
-}
-
-impl WebhooksApi<'_> {
-    /// Rotate the secret with optional 24-hour overlap for the previous key.
-    /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/secret/rotate`.
-    /// Requires `webhooks:write` for OAuth apps. Another rotation immediately retires any older key.
-    /// # Request payload
-    /// ```json
-    /// {"keep_previous":true}
-    /// ```
-    /// # Response payload
-    /// ```json
-    /// {"status":200,"message":"","data":{"secret":"whsec_example-redacted","previous_secret_expires_at":"2026-10-30T15:00:00Z"}}
-    /// ```
-    pub async fn rotate_endpoint_secret_with_overlap(
-        &self,
-        endpoint_id: impl AsRef<str>,
-        keep_previous: bool,
-    ) -> Result<WebhookEndpointSecret> {
-        let path = self.endpoint_path(&[endpoint_id.as_ref(), "secret", "rotate"])?;
-        let req = self
-            .http
-            .request(Method::POST, &path)?
-            .json(&serde_json::json!({"keep_previous": keep_previous}));
-        self.http.send_envelope(req).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,6 +1106,12 @@ mod tests {
     fn accepts_reference_signature_among_several() {
         let header = format!("v1,bm90LXRoaXMtb25l {SIGNATURE} v2,ignored");
         verify_at(SECRET, ID, TIMESTAMP, &header, BODY, NOW + 299).unwrap();
+    }
+
+    #[test]
+    fn accepts_a_timestamp_with_surrounding_whitespace() {
+        let padded = format!(" {TIMESTAMP}\t");
+        verify_at(SECRET, ID, &padded, SIGNATURE, BODY, NOW).unwrap();
     }
 
     #[test]

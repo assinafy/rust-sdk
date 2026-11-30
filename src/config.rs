@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 ///
 /// [`BaseUrl::Production`] — `https://api.assinafy.com.br/v1` — is the default.
 ///
-/// Use [`BaseUrl::custom`] to point at any other deployment. Custom URLs must
+/// Use [`BaseUrl::custom`] to point at another API base URL. Custom URLs must
 /// use HTTPS; loopback HTTP is accepted for local development and tests.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum BaseUrl {

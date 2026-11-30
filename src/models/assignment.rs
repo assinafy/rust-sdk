@@ -92,7 +92,11 @@ impl NotificationMethod {
     }
 }
 
-/// Status of a notification delivery attempt.
+/// Furthest delivery stage a notification reached.
+///
+/// The API reports `sent`, `delivered`, `opened` and `failed`. `delivered` and
+/// `opened` arrive through [`Self::Other`]; compare [`Self::as_str`] to match
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NotificationStatus {
@@ -103,6 +107,18 @@ pub enum NotificationStatus {
     /// Any value the SDK does not yet model.
     #[serde(untagged)]
     Other(String),
+}
+
+impl NotificationStatus {
+    /// Wire-format string, including the unmodelled value held by
+    /// [`Self::Other`].
+    pub fn as_str(&self) -> &str {
+        match self {
+            NotificationStatus::Sent => "sent",
+            NotificationStatus::Failed => "failed",
+            NotificationStatus::Other(s) => s.as_str(),
+        }
+    }
 }
 
 /// Notification event type.
@@ -290,7 +306,8 @@ where
 pub struct CopyReceiver {
     /// Recipient identifier.
     pub id: String,
-    /// Full name.
+    /// Full name, empty when the response omits it.
+    #[serde(default)]
     pub full_name: String,
     /// Email address.
     #[serde(default)]
@@ -409,7 +426,8 @@ pub struct AssignmentSummary {
 pub struct AssignmentSummarySigner {
     /// Signer identifier.
     pub id: String,
-    /// Full name.
+    /// Full name, empty on a closed signer-access response.
+    #[serde(default)]
     pub full_name: String,
     /// Email address.
     #[serde(default)]
@@ -433,7 +451,8 @@ pub struct Assignment {
     pub resource: Option<String>,
     /// Assignment identifier.
     pub id: String,
-    /// Compatibility document identifier, when returned by a deployment.
+    /// Document this assignment belongs to; `None` only if the document was
+    /// deleted.
     #[serde(default)]
     pub document_id: Option<String>,
     /// Email of the user that created the assignment.
@@ -442,7 +461,7 @@ pub struct Assignment {
     /// Delivery method.
     #[serde(default)]
     pub method: Option<AssignmentMethod>,
-    /// Compatibility assignment status, when returned by a deployment.
+    /// Assignment status, outside the published contract; present when returned.
     #[serde(default)]
     pub status: Option<String>,
     /// Expiration timestamp using the compatibility field name. Prefer
@@ -470,14 +489,14 @@ pub struct Assignment {
     /// Direct signing URLs.
     #[serde(default)]
     pub signing_urls: Vec<SigningUrl>,
-    /// Compatibility completion timestamp, when returned by a deployment.
+    /// Completion timestamp, outside the published contract; present when returned.
     #[serde(default)]
     pub completed_at: Option<serde_json::Value>,
-    /// Compatibility creation timestamp, when returned by a deployment.
+    /// Creation timestamp (ISO-8601).
     #[serde(default)]
     pub created_at: Option<serde_json::Value>,
-    /// Compatibility last-modification timestamp, when returned by a
-    /// deployment.
+    /// Last-modification timestamp, outside the published contract; present
+    /// when returned.
     #[serde(default)]
     pub updated_at: Option<serde_json::Value>,
 }
@@ -500,7 +519,8 @@ pub struct ResendNotificationResult {
 /// Backward-compatible name for a resend cost line.
 pub type ResendCostBreakdownItem = crate::models::cost::CostBreakdownItem;
 
-/// Backward-compatible name for the standard cost-estimate response.
+/// Reminder cost estimate; [`CostEstimate`](crate::models::cost::CostEstimate)
+/// lists the fields a reminder estimate carries.
 pub type ResendCostEstimate = crate::models::cost::CostEstimate;
 
 /// One filled field submitted by the signer-facing sign endpoint.
@@ -543,7 +563,8 @@ impl SignDocumentItem {
 pub struct WhatsAppNotification {
     /// Sent timestamp.
     pub sent_at: serde_json::Value,
-    /// Message header.
+    /// Message header, empty when the message has none.
+    #[serde(default)]
     pub header: String,
     /// Message body.
     pub body: String,
@@ -593,6 +614,33 @@ mod tests {
                 .unwrap()
                 .contains("secret-sentinel")
         );
+    }
+
+    #[test]
+    fn notification_status_exposes_every_wire_value() {
+        for wire in ["sent", "delivered", "opened", "failed"] {
+            let status: NotificationStatus = serde_json::from_value(wire.into()).unwrap();
+            assert_eq!(status.as_str(), wire);
+        }
+        assert_eq!(NotificationStatus::Sent.as_str(), "sent");
+        assert_eq!(NotificationStatus::Failed.as_str(), "failed");
+    }
+
+    #[test]
+    fn names_and_whatsapp_header_may_be_omitted() {
+        let receiver: CopyReceiver =
+            serde_json::from_value(serde_json::json!({ "id": "receiver-id" })).unwrap();
+        assert_eq!(receiver.full_name, "");
+        let signer: AssignmentSummarySigner =
+            serde_json::from_value(serde_json::json!({ "id": "signer-id", "completed": true }))
+                .unwrap();
+        assert_eq!(signer.full_name, "");
+        let message: WhatsAppNotification = serde_json::from_value(serde_json::json!({
+            "sent_at": "2026-11-24T12:00:00Z", "body": "Example",
+            "phone_number": "+5511999990001", "signer_id": "signer-id"
+        }))
+        .unwrap();
+        assert_eq!(message.header, "");
     }
 
     #[test]

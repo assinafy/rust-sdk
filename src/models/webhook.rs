@@ -242,6 +242,10 @@ impl fmt::Debug for WebhookEndpointSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WebhookEndpointSecret")
             .field("secret", &"**redacted**")
+            .field(
+                "previous_secret_expires_at",
+                &self.previous_secret_expires_at,
+            )
             .finish()
     }
 }

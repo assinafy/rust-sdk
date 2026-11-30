@@ -7,9 +7,9 @@ use crate::config::BaseUrl;
 use crate::error::{Error, Result};
 use crate::http::{HttpClient, transport};
 use crate::resources::{
-    AccountApi, AccountsApi, ActivitiesApi, ApiKeysApi, AssignmentsApi, AuthApi, ContractsApi,
-    DocumentsApi, EmbeddedSigningApi, EnvelopesApi, FieldsApi, OAuthApi, PublicApi,
-    ScheduledSendsApi, SignerSelfApi, SignersApi, TagsApi, TemplatesApi, UsersApi, WebhooksApi,
+    AccountApi, AccountsApi, ActivitiesApi, AssignmentsApi, ContractsApi, DocumentsApi,
+    EmbeddedSigningApi, EnvelopesApi, FieldsApi, OAuthApi, PublicApi, ScheduledSendsApi,
+    SignerSelfApi, SignersApi, TagsApi, TemplatesApi, UsersApi, WebhooksApi,
 };
 
 /// Default user-agent used by the SDK.
@@ -73,9 +73,7 @@ impl Client {
     /// Access the public, unauthenticated endpoints: public document
     /// metadata and the signer access-token send request.
     ///
-    /// Document verification lives on
-    /// [`documents()`](Self::documents), and password resets on
-    /// [`auth_api()`](Self::auth_api).
+    /// Document verification lives on [`documents()`](Self::documents).
     pub fn public(&self) -> PublicApi<'_> {
         PublicApi::new(&self.http)
     }
@@ -91,25 +89,13 @@ impl Client {
         AccountApi::new(&self.http, account_id.into())
     }
 
-    /// Authentication helpers: login, password reset, change password,
-    /// social login.
-    pub fn auth_api(&self) -> AuthApi<'_> {
-        AuthApi::new(&self.http)
-    }
-
     /// OAuth 2.1 endpoints: discovery, token exchange, refresh, revocation
     /// and OpenID Connect userinfo.
     ///
     /// Use these when an application acts in a user's workspace with that
-    /// user's permission. See [`OAuthApi`] for the full flow. Served by
-    /// production only.
+    /// user's permission. See [`OAuthApi`] for the full flow.
     pub fn oauth(&self) -> OAuthApi<'_> {
         OAuthApi::new(&self.http)
-    }
-
-    /// API-key management for the authenticated user.
-    pub fn api_keys(&self) -> ApiKeysApi<'_> {
-        ApiKeysApi::new(&self.http)
     }
 
     /// Endpoints for the authenticated user (`GET /users/self`).

@@ -2,8 +2,6 @@
 .env
 .env.local
 *.pdf
-!tests/fixtures/*.pdf
-!examples/fixtures/*.pdf
 .DS_Store
 
 # Local working artifacts, not repository content.

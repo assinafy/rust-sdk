@@ -13,11 +13,52 @@
 //! # Ok(()) }
 //! ```
 
+/// Generates a partial update body of optional booleans sent with PascalCase
+/// keys, with one builder setter per field and `is_empty`.
+macro_rules! partial_bool_update {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $field:ident => $setter_doc:literal
+            ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Default, ::serde::Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        $vis struct $name {
+            $(
+                #[serde(skip_serializing_if = "Option::is_none")]
+                $field: Option<bool>,
+            )+
+        }
+
+        impl $name {
+            /// Start an empty partial update.
+            pub fn new() -> Self {
+                Self::default()
+            }
+
+            $(
+                #[doc = $setter_doc]
+                pub fn $field(mut self, enabled: bool) -> Self {
+                    self.$field = Some(enabled);
+                    self
+                }
+            )+
+
+            /// Whether this update contains no preferences.
+            pub fn is_empty(&self) -> bool {
+                true $(&& self.$field.is_none())+
+            }
+        }
+    };
+}
+
 mod accounts;
 mod activities;
-mod api_keys;
 mod assignments;
-mod auth;
 mod contracts;
 mod documents;
 mod embed;
@@ -39,15 +80,10 @@ pub use accounts::{
     UploadLogoRequest,
 };
 pub use activities::{ActivitiesApi, ListActivitiesRequest};
-pub use api_keys::{ApiKeyResponse, ApiKeysApi, CreateApiKeyBody};
 pub use assignments::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, AssignmentsApi,
     CreateAssignmentBody, CreateAssignmentSigner, DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE,
     EstimateAssignmentCostBody, IdentityReviewBody, IdentityReviewDecision, ListAssignmentsRequest,
-};
-pub use auth::{
-    AuthApi, ChangePasswordBody, EmailResult, LinkSocialLoginBody, LoginBody,
-    RequestPasswordResetBody, ResetPasswordBody, SocialLoginBody, VerifyMfaBody,
 };
 pub use contracts::{
     ContractsApi, ListContractsRequest, RenewContractBody, TerminateContractBody,
@@ -81,10 +117,7 @@ pub use templates::{
     ListTemplatesRequest, TemplateDocumentOptions, TemplateDocumentSigner, TemplateRoleBinding,
     TemplatesApi,
 };
-pub use users::{
-    ConfirmTotpBody, MfaReauthBody, UpdateNotificationPreferencesBody, UpdatePushPreferencesBody,
-    UsersApi,
-};
+pub use users::{UpdateNotificationPreferencesBody, UpdatePushPreferencesBody, UsersApi};
 pub use webhooks::{
     ListWebhookDispatchesRequest, RegisterWebhookBody, WEBHOOK_TIMESTAMP_TOLERANCE,
     WebhookEndpointBody, WebhooksApi, verify_webhook_signature,

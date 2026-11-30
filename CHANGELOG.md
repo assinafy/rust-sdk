@@ -4,6 +4,54 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.12.0] - 2026-11-30
+
+### Added
+
+- `DocumentsApi::cancel` cancels a document pending signature or identity review and keeps it.
+- `DocumentsApi::download_certificated_thumbnail` and `download_certificated_page` fetch the
+  signed renders of a certificated document.
+- `ScheduledSend::next_attempt_at`, `NotificationStatus::as_str`, and `Default` for
+  `Balance` and `AccountBalances`.
+
+### Changed
+
+- Document and template uploads take their MIME type from a PDF, DOC, DOCX or ODT file
+  extension, and logo uploads from a PNG or JPEG one; `content_type` still overrides it.
+- OAuth discovery refuses metadata whose `issuer` is not identical to the requested issuer or
+  whose `resource` is not the API origin.
+- Empty contract updates and an empty webhook endpoint URL lookup fail locally with
+  `Error::Validation`; an empty notification-preference update now reports `Error::Validation`.
+- `AuthorizationRequest` redacts `state` and `nonce` from `Debug`; `WebhookEndpointSecret`
+  shows `previous_secret_expires_at`.
+- Responses that omit optional values decode: the response wrapper's `status`, unknown notification sender
+  types, usage balances, user timestamps, certified-copy availability, identity session IDs,
+  copy receiver and summary signer names, and WhatsApp headers.
+
+### Deprecated
+
+- `CreateAssignmentBody::with_signers`; use `signers`.
+
+### Removed
+
+- `Client::api_keys` with `ApiKeysApi`, `ApiKeyResponse` and `CreateApiKeyBody`.
+- `Client::auth_api` with `AuthApi` and its login, password, two-factor and social-login
+  bodies and results, plus the `UsersApi` two-factor methods (`mfa_methods`,
+  `start_totp_enrollment`, `confirm_totp_enrollment`, `regenerate_recovery_codes`,
+  `remove_mfa_method`) and their models. Integrations authenticate with an API key or an
+  OAuth client.
+
+### Fixed
+
+- Webhook signature verification accepts a `webhook-timestamp` header with surrounding
+  whitespace.
+- Envelope collect documents may include pages without fields.
+- The OAuth example and connection test report the workflow error when the cleanup
+  revocation also fails.
+- Route documentation and payload examples, page-size limits (at most 50) and sort values
+  follow the API reference.
+- Updated locked dependencies.
+
 ## [3.11.0] - 2026-11-24
 
 ### Added

@@ -71,7 +71,7 @@ impl<'a> ScheduledSendsApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"cancelled","send_at":"2026-12-01T12:00:00Z","assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":"2026-11-24T12:05:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"cancelled","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":"2026-11-24T12:05:00Z"}}
     /// ```
     pub async fn cancel(&self, scheduled_send_id: &str) -> Result<ScheduledSend> {
         let path = self.http.path(&[
@@ -96,7 +96,7 @@ impl<'a> ScheduledSendsApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"sent","send_at":"2026-12-01T12:00:00Z","assignment_id":"assignment_123","envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":"2026-11-24T12:05:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"sent","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":"assignment_123","envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":"2026-11-24T12:05:00Z"}}
     /// ```
     pub async fn send_now(&self, scheduled_send_id: &str) -> Result<ScheduledSend> {
         let path = self.http.path(&[
@@ -149,7 +149,7 @@ impl ListScheduledSendsRequest<'_> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":[{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}]}
+    /// {"status":200,"message":"","data":[{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}]}
     /// ```
     /// Pagination metadata is returned in `X-Pagination-*` headers.
     pub async fn send(self) -> Result<Page<ScheduledSend>> {

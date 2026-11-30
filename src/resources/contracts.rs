@@ -90,7 +90,8 @@ pub struct UpdateContractBody {
 }
 
 impl UpdateContractBody {
-    /// Create an empty partial update. Set at least one field before sending it.
+    /// Create an empty partial update. Set at least one field before sending it:
+    /// [`ContractsApi::update`] refuses a body with nothing set.
     pub fn new() -> Self {
         Self::default()
     }
@@ -261,6 +262,11 @@ impl UpdateContractBody {
     }
 
     /// Refuse the write if the resource has changed since this timestamp.
+    ///
+    /// Pass the `updated_at` previously read for the contract, or for this
+    /// document's amendment link. If it changed since, nothing is written and
+    /// the API answers `409` with code `ContractChanged`. New terms and a first
+    /// link have nothing to have read, so sending one there always answers `409`.
     pub fn updated_at<S: Into<String>>(mut self, value: S) -> Self {
         self.updated_at = Some(value.into());
         self
@@ -463,7 +469,7 @@ impl<'a> ListContractsRequest<'a> {
         self
     }
 
-    /// Set the number of rows per page.
+    /// Set results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, value: u32) -> Self {
         self.per_page = Some(value);
         self
@@ -686,30 +692,42 @@ impl<'a> ContractsApi<'a> {
     /// ```
     ///
     /// To link an amendment, send `parent_document_id`, `relation_type`, and
-    /// only the terms changed by the instrument.
+    /// only the terms changed by the instrument; the response is then the
+    /// `document_contract_amendment` instead.
+    ///
+    /// The body must set at least one field: an empty update is refused locally
+    /// with [`Error::Validation`] and nothing is sent. A stale `updated_at`
+    /// answers `409` with code `ContractChanged`: read the contract again before
+    /// retrying. New terms and a first link have nothing to have read, so
+    /// sending `updated_at` with them always answers `409`.
     ///
     /// # Response payload
+    ///
+    /// The answer to a write carries no `amendments`.
     ///
     /// ```json
     /// {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "resource": "document_contract_amendment",
-    ///     "document_id": "7c3d1e2f4a5b6c7d8e9f0a1b",
-    ///     "document_name": "Amendment 1.pdf",
-    ///     "parent_document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
-    ///     "relation_type": "amendment",
-    ///     "number": null,
-    ///     "status": "pending",
-    ///     "document_status": "pending_signature",
-    ///     "apply_error": null,
+    ///     "resource": "document_contract",
+    ///     "document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
+    ///     "status": "active",
+    ///     "counterparty_name": "Example Counterparty",
+    ///     "counterparty_taxpayer_id": null,
+    ///     "value": 120000.5,
     ///     "currency": "BRL",
-    ///     "terms": { "value": 130000 },
-    ///     "changes": { "value": { "from": 120000.5, "to": 130000 } },
-    ///     "applied_at": null,
-    ///     "created_at": "2027-05-10T15:00:00Z",
-    ///     "updated_at": "2027-05-10T15:00:00Z"
+    ///     "start_date": null,
+    ///     "end_date": "2027-10-31",
+    ///     "auto_renew": false,
+    ///     "renewal_term_months": null,
+    ///     "notice_period_days": null,
+    ///     "term": 1,
+    ///     "owner_id": null,
+    ///     "metadata": null,
+    ///     "external_references": [],
+    ///     "created_at": "2026-10-23T12:00:00Z",
+    ///     "updated_at": "2026-10-24T09:00:00Z"
     ///   }
     /// }
     /// ```
@@ -719,6 +737,14 @@ impl<'a> ContractsApi<'a> {
         body: &UpdateContractBody,
     ) -> Result<DocumentContractDetails> {
         validate_value(body.value)?;
+        if serde_json::to_value(body)?
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+        {
+            return Err(Error::Validation(
+                "a contract update requires at least one field".into(),
+            ));
+        }
         let path = self.contract_path(document_id.as_ref(), &[])?;
         let request = self.http.request(Method::PUT, &path)?.json(body);
         self.http.send_envelope(request).await
@@ -747,7 +773,6 @@ impl<'a> ContractsApi<'a> {
     ///     "external_references": [],
     ///     "amendments": [
     ///       {
-    ///         "resource": "document_contract_amendment",
     ///         "document_id": "7c3d1e2f4a5b6c7d8e9f0a1b",
     ///         "document_name": "Amendment 1.pdf",
     ///         "parent_document_id": "66b2f0e1c3a4d5e6f7a8b9c0",
@@ -756,26 +781,30 @@ impl<'a> ContractsApi<'a> {
     ///         "status": "applied",
     ///         "document_status": "certificated",
     ///         "apply_error": null,
-    ///         "currency": null,
-    ///         "terms": null,
-    ///         "changes": null,
-    ///         "applied_at": null,
-    ///         "created_at": "2026-10-23T12:00:00Z",
-    ///         "updated_at": "2026-10-23T12:00:00Z"
+    ///         "currency": "BRL",
+    ///         "terms": { "value": 130000, "end_date": "2028-06-30" },
+    ///         "changes": {
+    ///           "value": { "from": 120000.5, "to": 130000 },
+    ///           "end_date": { "from": "2027-10-31", "to": "2028-06-30" },
+    ///           "term": { "from": 1, "to": 2 }
+    ///         },
+    ///         "applied_at": "2027-05-12T18:20:00Z",
+    ///         "created_at": "2027-05-10T15:00:00Z",
+    ///         "updated_at": "2027-05-12T18:20:00Z"
     ///       }
     ///     ],
     ///     "counterparty_name": null,
     ///     "counterparty_taxpayer_id": null,
-    ///     "value": null,
-    ///     "currency": null,
+    ///     "value": 130000,
+    ///     "currency": "BRL",
     ///     "start_date": null,
-    ///     "end_date": null,
+    ///     "end_date": "2028-06-30",
     ///     "renewal_term_months": null,
     ///     "notice_period_days": null,
     ///     "owner_id": null,
     ///     "metadata": null,
     ///     "created_at": "2026-10-23T12:00:00Z",
-    ///     "updated_at": "2026-10-23T12:00:00Z"
+    ///     "updated_at": "2027-05-12T18:20:00Z"
     ///   }
     /// }
     /// ```

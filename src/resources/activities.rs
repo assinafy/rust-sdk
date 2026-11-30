@@ -26,7 +26,7 @@ impl<'a> ListActivitiesRequest<'a> {
         self
     }
 
-    /// Results per page.
+    /// Results per page: 20 by default, at most 50 (a larger value answers 50).
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -62,7 +62,7 @@ impl<'a> ListActivitiesRequest<'a> {
     ///       "id": 15442,
     ///       "event": "document_metadata_ready",
     ///       "message": "Documento processado.",
-    ///       "payload": {},
+    ///       "payload": [],
     ///       "origin": null,
     ///       "created_at": "2026-07-20T16:30:23Z"
     ///     },
@@ -70,7 +70,7 @@ impl<'a> ListActivitiesRequest<'a> {
     ///       "id": 15441,
     ///       "event": "document_uploaded",
     ///       "message": "Documento criado.",
-    ///       "payload": null,
+    ///       "payload": [],
     ///       "origin": { "ip": "203.0.113.10", "user-agent": "curl/8.7.1" },
     ///       "created_at": "2026-07-20T16:30:21Z"
     ///     }
@@ -79,7 +79,7 @@ impl<'a> ListActivitiesRequest<'a> {
     /// ```
     ///
     /// The SDK wraps the response array in [`Page`]. Pagination metadata is
-    /// populated when the deployment returns `X-Pagination-*` headers.
+    /// populated when the response carries `X-Pagination-*` headers.
     pub async fn send(self) -> Result<Page<Activity>> {
         let path = self
             .http

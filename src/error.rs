@@ -153,7 +153,8 @@ pub struct ApiError {
 /// The request window the API reports in the `X-Rate-Limit-Limit`,
 /// `X-Rate-Limit-Remaining` and `X-Rate-Limit-Reset` headers of every limited
 /// response. Requests are limited per minute: per user when authenticated,
-/// per IP address otherwise.
+/// per IP address otherwise. A header missing from a response that carried
+/// the others reads as `0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RateLimit {

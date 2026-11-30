@@ -82,7 +82,7 @@ pub struct Account {
     #[serde(default)]
     pub secondary_color: Option<String>,
     /// Actor shown as the sender of signature-request notifications.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_notification_sender_type")]
     pub notification_sender_type: Option<NotificationSenderType>,
     /// Limits of the workspace's current plan. Returned only by the by-id
     /// account endpoint.
@@ -94,6 +94,16 @@ pub struct Account {
     /// ISO-8601 creation timestamp.
     #[serde(default)]
     pub created_at: Option<String>,
+}
+
+fn deserialize_notification_sender_type<'de, D>(
+    deserializer: D,
+) -> Result<Option<NotificationSenderType>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<serde_json::Value>::deserialize(deserializer)?
+        .and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// Branding/theme information for an account.
@@ -353,7 +363,7 @@ pub struct SigningFeatures {
 }
 
 /// Remaining quantity and consumption for a document or credit pool.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Balance {
     /// Remaining quantity; `None` means unlimited.
@@ -368,12 +378,14 @@ pub struct Balance {
 }
 
 /// Workspace document and credit pools.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AccountBalances {
     /// Document allowance and consumption.
+    #[serde(default)]
     pub documents: Balance,
     /// Credit allowance and consumption.
+    #[serde(default)]
     pub credits: Balance,
 }
 
@@ -388,5 +400,40 @@ pub struct AccountUsage {
     #[serde(default)]
     pub documents_renewal_date: Option<String>,
     /// Document and credit balances.
+    #[serde(default)]
     pub balances: AccountBalances,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_ignores_an_unknown_notification_sender_type() {
+        let account: Account = serde_json::from_value(serde_json::json!({
+            "id": "acc_1234567890abcdef12345678",
+            "name": "Example Workspace",
+            "notification_sender_type": "FutureSender"
+        }))
+        .unwrap();
+
+        assert_eq!(account.notification_sender_type, None);
+    }
+
+    #[test]
+    fn account_usage_defaults_missing_balances_and_pool_fields() {
+        let missing: AccountUsage = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.balances.documents.balance.is_none());
+        assert_eq!(missing.balances.credits.spent, 0.0);
+
+        let partial: AccountUsage = serde_json::from_value(serde_json::json!({
+            "balances": {
+                "documents": { "balance": null, "limit": null, "spent": 2.0 }
+            }
+        }))
+        .unwrap();
+        assert!(partial.balances.documents.balance.is_none());
+        assert_eq!(partial.balances.documents.spent, 2.0);
+        assert_eq!(partial.balances.credits.spent, 0.0);
+    }
 }

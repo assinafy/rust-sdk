@@ -99,6 +99,7 @@ pub struct SignerSelf {
 #[non_exhaustive]
 pub struct CertifiedCopyResult {
     /// Whether another resend can be requested.
+    #[serde(default)]
     pub available: bool,
     /// Original signature-request channel, when available.
     #[serde(default)]
@@ -109,4 +110,16 @@ pub struct CertifiedCopyResult {
     /// Masked destination contact.
     #[serde(default)]
     pub sent_to: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn certified_copy_result_decodes_an_empty_object() {
+        let result: CertifiedCopyResult = serde_json::from_str("{}").unwrap();
+        assert!(!result.available);
+        assert!(result.sent_to.is_none());
+    }
 }

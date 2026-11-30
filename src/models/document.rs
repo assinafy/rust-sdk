@@ -28,8 +28,10 @@ pub struct Document {
     /// Current status. Unknown server-side values are preserved via
     /// [`DocumentStatus::Unknown`].
     pub status: DocumentStatus,
-    /// Downloadable artifacts keyed by name (`"original"`, `"certificated"`,
-    /// `"certificate-page"`, `"bundle"`, `"thumbnail"`, etc.).
+    /// Download URLs keyed by artifact name: always `"original"`, plus
+    /// `"thumbnail"` once one exists. A certificated document also carries
+    /// `"certificated"`, `"certificate-page"` and `"bundle"`, and `"pades"`
+    /// when it was signed with a digital certificate.
     #[serde(default)]
     pub artifacts: BTreeMap<String, String>,
     /// Pages within the document.
@@ -135,7 +137,9 @@ pub struct DocumentEnvelopeRef {
 pub struct CertifiedCopyAvailability {
     /// Whether requesting a copy is currently allowed.
     pub available: bool,
-    /// Delivery channel, or absent when no channel is available.
+    /// Delivery channel: `Email`, `Whatsapp` or `None`. The literal `"None"`
+    /// (no channel available) decodes as
+    /// `Some(NotificationMethod::Other("None"))`, not as an absent value.
     #[serde(default)]
     pub notification_method: Option<super::NotificationMethod>,
     /// Remaining WhatsApp re-sends; absent for email delivery.
@@ -210,7 +214,8 @@ pub enum ArtifactName {
     CertificatePage,
     /// PAdES-compliant signed PDF.
     Pades,
-    /// Bundle containing the certificated PDF and audit trail.
+    /// Zip of the original, certificated and certificate-page artifacts, plus
+    /// the pades artifact on documents that have one.
     Bundle,
     /// Thumbnail image.
     Thumbnail,
@@ -263,7 +268,10 @@ impl From<String> for ArtifactName {
 /// Document lifecycle status.
 ///
 /// Unknown variants the API may add are surfaced through
-/// [`DocumentStatus::Unknown`] rather than failing deserialization.
+/// [`DocumentStatus::Unknown`] rather than failing deserialization. A document
+/// held for an identity review decodes as
+/// `Unknown("pending_identity_review")`; read it with
+/// [`as_str`](DocumentStatus::as_str).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentStatus {
@@ -285,7 +293,8 @@ pub enum DocumentStatus {
     RejectedBySigner,
     /// Awaiting signatures from one or more signers.
     PendingSignature,
-    /// Cancelled by the document owner.
+    /// Cancelled by a user, including through `DocumentsApi::cancel` or an
+    /// identity-review rejection.
     RejectedByUser,
     /// Processing failed.
     Failed,
@@ -381,7 +390,7 @@ pub struct DocumentVerification {
 /// `GET /public/documents/{document_id}`.
 ///
 /// The current API documents the full [`Document`] shape. All fields other
-/// than `id` and `name` remain optional here because older deployments return
+/// than `id` and `name` remain optional here because a reduced form returns
 /// only `resource`, `id`, `name`, `page_count`, and `created_by`.
 #[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -443,8 +452,8 @@ pub struct PublicDocument {
     #[serde(default)]
     pub updated_at: Option<serde_json::Value>,
     /// Page count, in its decimal text form. Present in the reduced document
-    /// returned by send-token (where the API sends an integer) and by older
-    /// deployments (where it is a string such as `"1"`); both decode here.
+    /// returned by send-token (where the API sends an integer) and by the
+    /// reduced form (where it is a string such as `"1"`); both decode here.
     #[serde(default, deserialize_with = "number_or_string")]
     pub page_count: Option<String>,
     /// Display name of the user that created the document. Present in the
