@@ -4,6 +4,12 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.12.1] - 2026-12-02
+
+### Changed
+
+- Updated the locked HTTP and TLS dependency patches while retaining Rust 1.86 support.
+
 ## [3.12.0] - 2026-11-30
 
 ### Added
