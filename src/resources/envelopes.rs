@@ -13,8 +13,8 @@ use crate::models::{
 };
 use crate::pagination::Page;
 
-use super::AssignmentEntry;
 use super::assignments::validate_credit_ceiling;
+use super::{AssignmentEntry, ReminderFrequency};
 
 /// A signer shared by the documents of an envelope; envelopes have no signing steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -335,6 +335,17 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+fn envelope_payload(
+    body: &CreateEnvelopeBody,
+    reminder: Option<ReminderFrequency>,
+) -> Result<serde_json::Value> {
+    let mut payload = serde_json::to_value(body)?;
+    if let Some(reminder) = reminder {
+        payload["reminder"] = serde_json::to_value(reminder)?;
+    }
+    Ok(payload)
+}
+
 /// Build `/accounts/{account_id}/envelopes/{suffix…}`.
 fn envelopes_path(http: &HttpClient, account_id: &str, suffix: &[&str]) -> Result<String> {
     let mut segments = vec!["accounts", account_id, "envelopes"];
@@ -445,10 +456,41 @@ impl<'a> EnvelopesApi<'a> {
         body: &CreateEnvelopeBody,
         send_at: impl Into<super::ScheduledSendTime>,
     ) -> Result<crate::models::ScheduledSend> {
+        self.schedule_inner(body, send_at.into(), None).await
+    }
+
+    /// Schedule an envelope with automatic email reminders
+    /// (`POST /accounts/{accountId}/scheduled-sends`).
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"name":"Contract","signers":[{"id":"signer_123"}],"documents":[{"id":"document_123","signer_ids":["signer_123"]}],"reminder":"weekly","send_at":"2026-12-01T12:00:00Z"}
+    /// ```
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"envelope","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
+    /// ```
+    pub async fn schedule_with_reminder(
+        &self,
+        body: &CreateEnvelopeBody,
+        send_at: impl Into<super::ScheduledSendTime>,
+        reminder: ReminderFrequency,
+    ) -> Result<crate::models::ScheduledSend> {
+        self.schedule_inner(body, send_at.into(), Some(reminder))
+            .await
+    }
+
+    async fn schedule_inner(
+        &self,
+        body: &CreateEnvelopeBody,
+        send_at: super::ScheduledSendTime,
+        reminder: Option<ReminderFrequency>,
+    ) -> Result<crate::models::ScheduledSend> {
         body.validate()?;
         validate_credit_ceiling(body.max_total_credits)?;
-        let mut payload = serde_json::to_value(body)?;
-        payload["send_at"] = serde_json::to_value(send_at.into())?;
+        let mut payload = envelope_payload(body, reminder)?;
+        payload["send_at"] = serde_json::to_value(send_at)?;
         let path = self
             .http
             .path(&["accounts", &self.account_id, "scheduled-sends"])?;
@@ -524,6 +566,7 @@ impl<'a> EnvelopesApi<'a> {
             account_id: self.account_id.clone(),
             body,
             idempotency_key: None,
+            reminder: None,
         }
     }
 
@@ -542,14 +585,44 @@ impl<'a> EnvelopesApi<'a> {
     /// {"status":200,"message":"","data":{"documents":1,"credits":0,"needs_extra_document":false,"extra_document_cost":1,"total_credits":0,"breakdown":[],"document_balance":10,"credit_balance":10,"has_sufficient_resources":true,"blocking_reason":null,"message":null}}
     /// ```
     pub async fn estimate_cost(&self, body: &CreateEnvelopeBody) -> Result<CostEstimate> {
+        self.estimate_cost_inner(body, None).await
+    }
+
+    /// Estimate envelope creation with automatic reminders
+    /// (`POST /accounts/{accountId}/envelopes/estimate-cost`).
+    ///
+    /// The estimate validates the reminder setting but reminders add no cost.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"name":"Contract","signers":[{"id":"signer_1"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"daily"}
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"documents":1,"credits":0,"needs_extra_document":false,"extra_document_cost":1,"total_credits":0,"breakdown":[],"document_balance":10,"credit_balance":10,"has_sufficient_resources":true,"blocking_reason":null,"message":null}}
+    /// ```
+    pub async fn estimate_cost_with_reminder(
+        &self,
+        body: &CreateEnvelopeBody,
+        reminder: ReminderFrequency,
+    ) -> Result<CostEstimate> {
+        self.estimate_cost_inner(body, Some(reminder)).await
+    }
+
+    async fn estimate_cost_inner(
+        &self,
+        body: &CreateEnvelopeBody,
+        reminder: Option<ReminderFrequency>,
+    ) -> Result<CostEstimate> {
         body.validate()?;
         // The estimate ignores the spending ceiling; omit it even if non-finite.
         let mut body = body.clone();
         body.max_total_credits = None;
+        let payload = envelope_payload(&body, reminder)?;
         let req = self
             .http
             .request_workspace(Method::POST, &self.path(&["estimate-cost"])?)?
-            .json(&body);
+            .json(&payload);
         self.http.send_envelope(req).await
     }
 
@@ -774,6 +847,7 @@ pub struct CreateEnvelopeRequest<'a> {
     account_id: String,
     body: CreateEnvelopeBody,
     idempotency_key: Option<String>,
+    reminder: Option<ReminderFrequency>,
 }
 
 impl CreateEnvelopeRequest<'_> {
@@ -788,6 +862,12 @@ impl CreateEnvelopeRequest<'_> {
         self
     }
 
+    /// Send automatic email reminders to signers who have not signed.
+    pub fn reminder(mut self, reminder: ReminderFrequency) -> Self {
+        self.reminder = Some(reminder);
+        self
+    }
+
     /// Execute `POST /accounts/{accountId}/envelopes`.
     ///
     /// A successful response confirms creation, not delivery of every invitation.
@@ -796,7 +876,7 @@ impl CreateEnvelopeRequest<'_> {
     /// # Request payload
     /// Optional `Idempotency-Key` header, plus:
     /// ```json
-    /// {"name":"Contract","signers":[{"id":"signer_1","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"max_total_credits":0}
+    /// {"name":"Contract","signers":[{"id":"signer_1","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
     /// ```
     /// # Response payload
     /// ```json
@@ -806,10 +886,11 @@ impl CreateEnvelopeRequest<'_> {
         self.body.validate()?;
         validate_credit_ceiling(self.body.max_total_credits)?;
         let path = envelopes_path(self.http, &self.account_id, &[])?;
+        let payload = envelope_payload(&self.body, self.reminder)?;
         let mut req = self
             .http
             .request_workspace(Method::POST, &path)?
-            .json(&self.body);
+            .json(&payload);
         if let Some(key) = self.idempotency_key {
             req = req.header("Idempotency-Key", key);
         }

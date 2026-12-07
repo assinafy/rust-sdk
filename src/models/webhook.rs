@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::ActivityOrigin;
 
 /// The account's oldest webhook endpoint, as returned by the subscription routes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WebhookSubscription {
     /// Optional subscription identifier. The account-level singleton routes do
@@ -40,6 +40,22 @@ pub struct WebhookSubscription {
     pub updated_at: Option<serde_json::Value>,
 }
 
+impl fmt::Debug for WebhookSubscription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookSubscription")
+            .field("id", &self.id)
+            .field("url", &self.url.as_ref().map(|_| "**redacted**"))
+            .field("email", &self.email)
+            .field("events", &self.events)
+            .field("is_active", &self.is_active)
+            .field("is_held", &self.is_held)
+            .field("held_since", &self.held_since)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 /// Supported webhook event type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -67,7 +83,7 @@ pub enum WebhookDispatchKind {
 }
 
 /// Webhook delivery history row.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WebhookDispatch {
     /// Resource discriminator, when returned by single-resource endpoints.
@@ -127,6 +143,31 @@ pub struct WebhookDispatch {
     pub updated_at: Option<serde_json::Value>,
 }
 
+impl fmt::Debug for WebhookDispatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookDispatch")
+            .field("resource", &self.resource)
+            .field("id", &self.id)
+            .field("event", &self.event)
+            .field("activity_id", &self.activity_id)
+            .field("endpoint_id", &self.endpoint_id)
+            .field("endpoint", &self.endpoint.as_ref().map(|_| "**redacted**"))
+            .field("payload", &self.payload)
+            .field("delivered", &self.delivered)
+            .field("webhook_id", &self.webhook_id)
+            .field("attempt", &self.attempt)
+            .field("kind", &self.kind)
+            .field("will_retry", &self.will_retry)
+            .field("http_status", &self.http_status)
+            .field("duration_ms", &self.duration_ms)
+            .field("response_body", &self.response_body)
+            .field("error", &self.error)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 /// A URL that receives the account's webhook events. Accounts have one
 /// endpoint, or up to three on paid plans; every active endpoint subscribed
 /// to an event receives it.
@@ -180,7 +221,7 @@ impl fmt::Debug for WebhookEndpoint {
             .field("resource", &self.resource)
             .field("id", &self.id)
             .field("name", &self.name)
-            .field("url", &self.url)
+            .field("url", &"**redacted**")
             .field("email", &self.email)
             .field("events", &self.events)
             .field("is_active", &self.is_active)

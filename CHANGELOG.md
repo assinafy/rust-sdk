@@ -4,6 +4,26 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.13.0] - 2026-12-07
+
+### Added
+
+- Daily or weekly automatic reminders for assignment creation and scheduled sends, plus envelope
+  creation, estimates and scheduled sends.
+- `SignerSelfApi::stop_reminders` stops automatic assignment or envelope reminders for the
+  current signer access code.
+
+### Changed
+
+- Assignment creation serializes copy recipients as the published `copy_receiver_ids` field while
+  still accepting the older response-shaped alias when deserializing.
+- The minimum `serde_json` patch is 1.0.157.
+
+### Fixed
+
+- Custom base URLs and webhook destination URLs no longer expose private URL components through
+  `Debug`; wire serialization remains unchanged.
+
 ## [3.12.1] - 2026-12-02
 
 ### Changed

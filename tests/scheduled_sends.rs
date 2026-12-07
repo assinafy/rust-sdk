@@ -3,7 +3,7 @@ mod common;
 use assinafy::models::{AssignmentMethod, ScheduledSend, ScheduledSendStatus, SignerCapacity};
 use assinafy::resources::{
     AssignmentCreateOptions, CreateAssignmentBody, CreateEnvelopeBody, EnvelopeDocumentBody,
-    EnvelopeSignerConfig,
+    EnvelopeSignerConfig, ReminderFrequency,
 };
 use assinafy::{Auth, Error};
 use common::{Request, mock, validation_client};
@@ -29,6 +29,7 @@ fn options() -> AssignmentCreateOptions {
     AssignmentCreateOptions::default()
         .sign_as("witness", SignerCapacity::Witness)
         .embedded_signer("signer")
+        .reminder(ReminderFrequency::Weekly)
         .max_total_credits(0.0)
 }
 
@@ -48,7 +49,7 @@ async fn capacities_are_applied_to_the_correct_signer_without_changing_default_p
     );
     assert_eq!(
         payload,
-        json!({"method":"virtual","signers":[{"id":"signer","embedded":true},{"id":"witness","sign_as":"Witness"}],"max_total_credits":0.0})
+        json!({"method":"virtual","signers":[{"id":"signer","embedded":true},{"id":"witness","sign_as":"Witness"}],"reminder":"weekly","max_total_credits":0.0})
     );
 
     let (client, server) = mock(json!({"total_credits":0,"has_sufficient_resources":true}));
@@ -94,7 +95,7 @@ async fn scheduling_preserves_assignment_and_envelope_fields_and_time_shapes() {
     );
     assert_eq!(
         payload,
-        json!({"send_at":"2026-12-01T12:00:00Z","method":"virtual","signers":[{"id":"signer","embedded":true},{"id":"witness","sign_as":"Witness"}],"message":"Please sign","copy_receivers":["copy"],"max_total_credits":0.0})
+        json!({"send_at":"2026-12-01T12:00:00Z","method":"virtual","signers":[{"id":"signer","embedded":true},{"id":"witness","sign_as":"Witness"}],"message":"Please sign","copy_receiver_ids":["copy"],"reminder":"weekly","max_total_credits":0.0})
     );
 
     let (client, server) = mock(scheduled("envelope", "pending"));
@@ -107,7 +108,7 @@ async fn scheduling_preserves_assignment_and_envelope_fields_and_time_shapes() {
     client
         .with_auth(Auth::ApiKey("sentinel-key".into()))
         .envelopes("account")
-        .schedule(&envelope, 1_800_000_000_i64)
+        .schedule_with_reminder(&envelope, 1_800_000_000_i64, ReminderFrequency::Daily)
         .await
         .unwrap();
     let request = server.join().unwrap();
@@ -115,6 +116,7 @@ async fn scheduling_preserves_assignment_and_envelope_fields_and_time_shapes() {
     let payload = check(request, "POST", "/v1/accounts/account/scheduled-sends");
     assert_eq!(payload["send_at"], 1_800_000_000_i64);
     assert_eq!(payload["max_total_credits"], 1.5);
+    assert_eq!(payload["reminder"], "daily");
     assert_eq!(
         payload["documents"],
         json!([{"id":"document","signer_ids":["signer"]}])

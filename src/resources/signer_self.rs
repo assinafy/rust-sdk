@@ -491,6 +491,28 @@ impl<'a> SignerSelfApi<'a> {
         self.http.send_no_content(req).await
     }
 
+    /// Stop automatic reminders for the signer's assignment or envelope.
+    ///
+    /// `PUT /signers/stop-reminders`. Calling it again changes nothing. Manual
+    /// reminders and the notice before a deadline are unaffected.
+    ///
+    /// # Request payload
+    ///
+    /// The request has no body. [`crate::Auth::AccessCode`] supplies the
+    /// required `signer-access-code` query parameter.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":[]}
+    /// ```
+    pub async fn stop_reminders(&self) -> Result<()> {
+        let req = self
+            .http
+            .request_signer(Method::PUT, "signers/stop-reminders")?;
+        self.http.send_no_content(req).await
+    }
+
     /// Verify the signer's identity using a one-time code.
     ///
     /// `POST /verify`.

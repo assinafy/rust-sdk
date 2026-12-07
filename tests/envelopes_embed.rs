@@ -9,7 +9,8 @@ use assinafy::models::{
 };
 use assinafy::resources::{
     AddEnvelopeDocumentBody, AssignmentEntry, AssignmentField, CreateEnvelopeBody, EmbedOriginBody,
-    EnvelopeDocumentBody, EnvelopeSignerConfig, ExchangeEmbedSessionBody, UpdateEnvelopeBody,
+    EnvelopeDocumentBody, EnvelopeSignerConfig, ExchangeEmbedSessionBody, ReminderFrequency,
+    UpdateEnvelopeBody,
 };
 use assinafy::{Auth, BaseUrl, Client, Error};
 use serde_json::{Value, json};
@@ -62,6 +63,7 @@ async fn envelope_creation_estimate_and_nullable_update_have_exact_payloads() {
     client
         .envelopes("account")
         .create(create_body().max_total_credits(1.5))
+        .reminder(ReminderFrequency::Weekly)
         .idempotency_key("retry-the-same-envelope")
         .send()
         .await
@@ -74,7 +76,7 @@ async fn envelope_creation_estimate_and_nullable_update_have_exact_payloads() {
     );
     assert_eq!(
         request.body,
-        json!({"name":"Contract","signers":[{"id":"signer"}],"documents":[{"id":"document","signer_ids":["signer"]}],"max_total_credits":1.5})
+        json!({"name":"Contract","signers":[{"id":"signer"}],"documents":[{"id":"document","signer_ids":["signer"]}],"max_total_credits":1.5,"reminder":"weekly"})
     );
 
     let (client, server) = mock(
@@ -82,7 +84,10 @@ async fn envelope_creation_estimate_and_nullable_update_have_exact_payloads() {
     );
     client
         .envelopes("account")
-        .estimate_cost(&create_body().max_total_credits(f64::NAN))
+        .estimate_cost_with_reminder(
+            &create_body().max_total_credits(f64::NAN),
+            ReminderFrequency::Daily,
+        )
         .await
         .unwrap();
     let request = server.join().unwrap();
@@ -92,6 +97,7 @@ async fn envelope_creation_estimate_and_nullable_update_have_exact_payloads() {
         "/v1/accounts/account/envelopes/estimate-cost",
     );
     assert!(request.body.get("max_total_credits").is_none());
+    assert_eq!(request.body["reminder"], "daily");
     assert_eq!(request.body["signers"], json!([{"id":"signer"}]));
 
     let (client, server) = mock(envelope());

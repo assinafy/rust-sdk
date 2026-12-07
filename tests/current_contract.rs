@@ -293,6 +293,27 @@ async fn signer_confirmation_accepts_the_empty_list_response_and_sends_only_sign
 }
 
 #[tokio::test]
+async fn signer_can_stop_automatic_reminders_with_only_the_access_code() {
+    let (client, server) = mock(json!([]));
+    client
+        .with_auth(Auth::AccessCode("sentinel-code".into()))
+        .signer_self()
+        .stop_reminders()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.url.path(), "/v1/signers/stop-reminders");
+    assert_eq!(
+        request.url.query_pairs().collect::<Vec<_>>(),
+        [("signer-access-code".into(), "sentinel-code".into())]
+    );
+    assert!(!request.headers.contains_key("authorization"));
+    assert!(!request.headers.contains_key("x-api-key"));
+    assert_eq!(request.body, serde_json::Value::Null);
+}
+
+#[tokio::test]
 async fn confirmation_compatibility_method_reads_profile_after_confirming_once() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;

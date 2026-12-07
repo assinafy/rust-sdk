@@ -122,6 +122,8 @@ Use `assignments().schedule(document, body, options, send_at)` or `envelopes(acc
 
 Set `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` for certificate-page capacities, use the same options with `estimate_cost_with_options`, and read stored capacities with `documents().signer_capacities(document)`. `set_watchers(document, ids)` replaces up to ten email contacts; an empty list clears them. Watchers receive outcome emails without attachments and require workspace credentials other than OAuth. `notification_history(document)` includes delivery/open timestamps; `envelopes(account).estimate_resend_cost(envelope, signer)` prices a reminder without sending it.
 
+Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` for automatic email reminders on assignment creation or scheduling. Envelope creation uses `.create(body).reminder(frequency).send()`; envelope estimates and scheduled sends use their `*_with_reminder` methods. Automatic reminders require a paid plan, apply only to email-notified signers, run on weekdays, and stop after five per signer. A signer can call `signer_self().stop_reminders()` with their access code; manual and deadline notices continue.
+
 ## Queries, errors, and compatibility
 
 List builders expose supported `search`, `sort`, filter, `page`, and `per_page` options. Assignment listing and lightweight document search both support `sort`. Results are `Page<T>` with pagination and rate-limit metadata.

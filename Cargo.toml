@@ -1,6 +1,6 @@
 [package]
 name = "assinafy"
-version = "3.12.1"
+version = "3.13.0"
 edition = "2024"
 rust-version = "1.86"
 description = "Idiomatic async Rust SDK for the Assinafy electronic signature API (https://api.assinafy.com.br/v1)."
@@ -49,7 +49,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "charset",
 ] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 thiserror = "2"
 tokio = { version = "1", features = ["fs"] }
 url = "2.5.9"

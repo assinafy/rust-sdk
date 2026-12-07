@@ -118,6 +118,24 @@ pub struct AssignmentCreateOptions {
     pub embedded_signer_ids: Vec<String>,
     /// Capacities keyed by signer ID; omitted signers use plain signing.
     pub signer_capacities: BTreeMap<String, SignerCapacity>,
+    /// Automatic email reminder cadence for assignment creation or scheduling.
+    pub reminder: Option<ReminderFrequency>,
+}
+
+/// Automatic email reminder cadence for an assignment or envelope.
+///
+/// Reminders are available on paid plans, apply only to signers notified by
+/// email, and are limited to five per signer. The service sends them on
+/// weekdays from 09:00 to 18:00 São Paulo time and charges each like a manual
+/// email reminder. The cadence starts with the invitation and resets after
+/// any manual or automatic reminder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReminderFrequency {
+    /// Send an automatic reminder each eligible weekday.
+    Daily,
+    /// Send an automatic reminder once per eligible week.
+    Weekly,
 }
 
 impl AssignmentCreateOptions {
@@ -137,6 +155,12 @@ impl AssignmentCreateOptions {
     /// Mark a signer in the request as embedded.
     pub fn embedded_signer(mut self, id: impl Into<String>) -> Self {
         self.embedded_signer_ids.push(id.into());
+        self
+    }
+
+    /// Set automatic reminders for assignment creation or scheduling.
+    pub fn reminder(mut self, reminder: ReminderFrequency) -> Self {
+        self.reminder = Some(reminder);
         self
     }
 }
@@ -179,7 +203,7 @@ pub(crate) fn validate_decline_reason(reason: &str) -> Result<()> {
 ///   ],
 ///   "message": "Please review and sign this contract.",
 ///   "expires_at": "2026-12-31T23:59:59Z",
-///   "copy_receivers": []
+///   "copy_receiver_ids": []
 /// }
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,7 +237,7 @@ pub struct CreateAssignmentBody {
     /// Optional list of copy-receivers (IDs of signers that only receive
     /// the final certificated copy).
     #[serde(
-        rename = "copy_receivers",
+        alias = "copy_receivers",
         skip_serializing_if = "Vec::is_empty",
         default
     )]
@@ -333,6 +357,9 @@ fn assignment_payload(
     let mut payload = serde_json::to_value(body)?;
     if let Some(ceiling) = options.max_total_credits {
         payload["max_total_credits"] = serde_json::json!(ceiling);
+    }
+    if let Some(reminder) = options.reminder {
+        payload["reminder"] = serde_json::to_value(reminder)?;
     }
     for id in &options.embedded_signer_ids {
         let signer = payload["signers"]
@@ -712,7 +739,7 @@ impl<'a> AssignmentsApi<'a> {
             .await
     }
 
-    /// Create an assignment with spending and embedded-signing controls.
+    /// Create an assignment with spending, embedded-signing and reminder controls.
     ///
     /// `POST /documents/{document_id}/assignments`. Embedded signers require
     /// Email or Whatsapp verification and the account's Embed feature.
@@ -720,7 +747,7 @@ impl<'a> AssignmentsApi<'a> {
     /// # Request payload
     ///
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"max_total_credits":1.5}
+    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"reminder":"weekly","max_total_credits":1.5}
     /// ```
     ///
     /// # Response payload
@@ -781,7 +808,7 @@ impl<'a> AssignmentsApi<'a> {
     /// Estimate an assignment with signer capacities
     /// (`POST /documents/{documentId}/assignments/estimate-cost`).
     /// Capacities are checked by the API but do not affect price. Creation-only
-    /// embedded flags and credit ceilings are omitted.
+    /// embedded flags, reminders and credit ceilings are omitted.
     ///
     /// # Request payload
     /// ```json
@@ -1025,7 +1052,7 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Request payload
     /// ```json
-    /// {"send_at":"2026-12-01T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"max_total_credits":0}
+    /// {"send_at":"2026-12-01T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"reminder":"weekly","max_total_credits":0}
     /// ```
     ///
     /// # Response payload

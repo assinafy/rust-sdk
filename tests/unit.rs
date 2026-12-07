@@ -45,6 +45,28 @@ fn base_url_custom_rejects_unsafe_authority_and_suffixes() {
 }
 
 #[test]
+fn direct_custom_base_url_redacts_private_parts_before_validation() {
+    let base = BaseUrl::Custom(
+        url::Url::parse(
+            "https://sentinel-user:sentinel-password@example.invalid/v1?sentinel-query#sentinel-fragment",
+        )
+        .unwrap(),
+    );
+    let builder = Client::builder().base_url(base.clone());
+    let rendered = format!("{base} {base:?} {builder:?}");
+    for private in [
+        "sentinel-user",
+        "sentinel-password",
+        "sentinel-query",
+        "sentinel-fragment",
+    ] {
+        assert!(!rendered.contains(private));
+    }
+    assert!(rendered.contains("redacted"));
+    assert!(matches!(builder.build(), Err(assinafy::Error::Config(_))));
+}
+
+#[test]
 fn base_url_direct_custom_construction_is_also_normalised() {
     // `BaseUrl::Custom` is a public tuple variant — callers can build one
     // directly with a `Url` that never went through `custom()`.
@@ -350,9 +372,18 @@ fn assignment_create_body_uses_current_signers_shape() {
         json["signers"],
         serde_json::json!([{ "id": "s1" }, { "id": "s2" }])
     );
-    assert_eq!(json["copy_receivers"], serde_json::json!(["c1"]));
+    assert_eq!(json["copy_receiver_ids"], serde_json::json!(["c1"]));
+    assert!(json.get("copy_receivers").is_none());
     assert!(json.get("signer_ids").is_none());
     assert!(json.get("signerIds").is_none());
+
+    let legacy: CreateAssignmentBody = serde_json::from_value(serde_json::json!({
+        "method": "virtual",
+        "signers": [{"id": "s1"}],
+        "copy_receivers": ["c1"]
+    }))
+    .unwrap();
+    assert_eq!(legacy.copy_receiver_ids, ["c1"]);
 }
 
 #[test]
@@ -863,12 +894,17 @@ fn webhook_endpoint_body_sends_only_set_fields() {
 }
 
 #[test]
-fn webhook_endpoint_models_parse_and_redact_secret() {
-    use assinafy::models::{WebhookEndpoint, WebhookEndpointSecret};
+fn webhook_endpoint_models_parse_and_redact_private_urls() {
+    use assinafy::models::{
+        WebhookDispatch, WebhookEndpoint, WebhookEndpointSecret, WebhookSubscription,
+    };
+    use assinafy::resources::{RegisterWebhookBody, WebhookEndpointBody};
+    let private_url =
+        "https://hooks.example.invalid/callback/sentinel-path?token=sentinel-webhook-url";
     let endpoint: WebhookEndpoint = serde_json::from_value(serde_json::json!({
         "id": "65f1c2a9b3e4d5f60718293a4b5c6d7e",
         "name": null,
-        "url": "https://hooks.example.invalid/a",
+        "url": private_url,
         "events": ["document_ready"],
         "is_active": true,
         "is_held": true,
@@ -883,7 +919,21 @@ fn webhook_endpoint_models_parse_and_redact_secret() {
     let secret: WebhookEndpointSecret =
         serde_json::from_value(serde_json::json!({ "secret": "whsec_sentinel-value" })).unwrap();
     assert_eq!(secret.secret, "whsec_sentinel-value");
-    assert!(!format!("{secret:?}").contains("sentinel"));
+
+    let subscription: WebhookSubscription =
+        serde_json::from_value(serde_json::json!({"url": private_url})).unwrap();
+    let dispatch: WebhookDispatch = serde_json::from_value(serde_json::json!({
+        "id": "dispatch", "event": "document_ready", "endpoint": private_url
+    }))
+    .unwrap();
+    let register = RegisterWebhookBody::new(private_url, "user@example.invalid");
+    let update = WebhookEndpointBody::new(private_url, "user@example.invalid");
+    let rendered =
+        format!("{endpoint:?} {secret:?} {subscription:?} {dispatch:?} {register:?} {update:?}");
+    assert!(!rendered.contains("sentinel"));
+    assert!(rendered.contains("redacted"));
+    assert_eq!(serde_json::to_value(&endpoint).unwrap()["url"], private_url);
+    assert_eq!(serde_json::to_value(&register).unwrap()["url"], private_url);
 }
 
 #[test]
@@ -943,6 +993,10 @@ async fn signer_routes_send_only_a_non_empty_access_code() {
     let empty = workspace.with_auth(Auth::AccessCode(" ".into()));
     assert!(matches!(
         empty.signer_self().accept_terms().await,
+        Err(assinafy::Error::Validation(_))
+    ));
+    assert!(matches!(
+        empty.signer_self().stop_reminders().await,
         Err(assinafy::Error::Validation(_))
     ));
 

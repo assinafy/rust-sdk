@@ -122,6 +122,8 @@ Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(acc
 
 Use `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
 
+Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` para lembretes automáticos por email na criação ou no agendamento de assignments. Na criação de envelope, use `.create(body).reminder(frequency).send()`; estimativas e agendamentos de envelopes usam os métodos `*_with_reminder`. Lembretes automáticos exigem plano pago, valem apenas para signatários notificados por email, saem em dias úteis e param após cinco por signatário. O signatário pode chamar `signer_self().stop_reminders()` com seu código de acesso; avisos manuais e de prazo continuam.
+
 ## Queries, erros e compatibilidade
 
 Builders de lista expõem `search`, `sort`, filtros, `page` e `per_page` suportados. A lista de assignments e a busca leve de documentos aceitam `sort`. Resultados usam `Page<T>` com metadados de paginação e rate limit.

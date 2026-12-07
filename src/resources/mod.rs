@@ -84,6 +84,7 @@ pub use assignments::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, AssignmentsApi,
     CreateAssignmentBody, CreateAssignmentSigner, DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE,
     EstimateAssignmentCostBody, IdentityReviewBody, IdentityReviewDecision, ListAssignmentsRequest,
+    ReminderFrequency,
 };
 pub use contracts::{
     ContractsApi, ListContractsRequest, RenewContractBody, TerminateContractBody,

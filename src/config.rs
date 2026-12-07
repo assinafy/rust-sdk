@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 ///
 /// Use [`BaseUrl::custom`] to point at another API base URL. Custom URLs must
 /// use HTTPS; loopback HTTP is accepted for local development and tests.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub enum BaseUrl {
     /// `https://api.assinafy.com.br/v1`
     #[default]
@@ -112,7 +112,24 @@ impl fmt::Display for BaseUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BaseUrl::Production => f.write_str(Self::PRODUCTION),
+            BaseUrl::Custom(u)
+                if !u.username().is_empty()
+                    || u.password().is_some()
+                    || u.query().is_some()
+                    || u.fragment().is_some() =>
+            {
+                f.write_str("**redacted custom URL**")
+            }
             BaseUrl::Custom(u) => write!(f, "{}", u.as_str().trim_end_matches('/')),
+        }
+    }
+}
+
+impl fmt::Debug for BaseUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Production => f.write_str("Production"),
+            Self::Custom(_) => write!(f, "Custom({self})"),
         }
     }
 }

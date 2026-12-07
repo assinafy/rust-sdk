@@ -1,5 +1,6 @@
 //! Webhook endpoints, subscription, dispatch history and signature verification.
 
+use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -37,7 +38,7 @@ const DEFAULT_EVENTS: [&str; 5] = [
 ///   "is_active": true
 /// }
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RegisterWebhookBody {
     /// Destination URL.
     pub url: String,
@@ -48,6 +49,17 @@ pub struct RegisterWebhookBody {
     pub events: Vec<String>,
     /// Whether the subscription is active.
     pub is_active: bool,
+}
+
+impl fmt::Debug for RegisterWebhookBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisterWebhookBody")
+            .field("url", &"**redacted**")
+            .field("email", &self.email)
+            .field("events", &self.events)
+            .field("is_active", &self.is_active)
+            .finish()
+    }
 }
 
 impl RegisterWebhookBody {
@@ -100,7 +112,7 @@ impl RegisterWebhookBody {
 ///   "signing_enabled": true
 /// }
 /// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct WebhookEndpointBody {
     /// Destination URL; unique among the workspace's endpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +134,19 @@ pub struct WebhookEndpointBody {
     /// has none; disabling it discards the secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_enabled: Option<bool>,
+}
+
+impl fmt::Debug for WebhookEndpointBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookEndpointBody")
+            .field("url", &self.url.as_ref().map(|_| "**redacted**"))
+            .field("email", &self.email)
+            .field("events", &self.events)
+            .field("name", &self.name)
+            .field("is_active", &self.is_active)
+            .field("signing_enabled", &self.signing_enabled)
+            .finish()
+    }
 }
 
 impl WebhookEndpointBody {
