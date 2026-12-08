@@ -583,6 +583,33 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_no_content(req).await
     }
 
+    /// Delete a document only when it has no assignment.
+    ///
+    /// `DELETE /documents/{documentId}?unassigned_only=true`. The assignment
+    /// check and deletion are atomic. An assigned document is kept unchanged
+    /// and returns `409 DocumentAssigned`; unlike [`delete`](Self::delete),
+    /// this method never cancels an assignment before deleting the document.
+    /// A pending scheduled send is not an assignment: deletion succeeds and
+    /// that send fails when execution later finds the document missing.
+    ///
+    /// # Request payload
+    ///
+    /// Query: `unassigned_only=true`. The request has no body.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// { "status": 200, "message": "", "data": [] }
+    /// ```
+    pub async fn delete_if_unassigned<S: AsRef<str>>(&self, document_id: S) -> Result<()> {
+        let path = self.http.path(&["documents", document_id.as_ref()])?;
+        let req = self
+            .http
+            .request(Method::DELETE, &path)?
+            .query(&[("unassigned_only", true)]);
+        self.http.send_no_content(req).await
+    }
+
     /// Cancel a document and keep it.
     ///
     /// `PUT /documents/{documentId}/cancel`. Accepts a document in

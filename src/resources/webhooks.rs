@@ -1024,7 +1024,7 @@ impl<'a> WebhooksApi<'a> {
 }
 
 /// How far a delivery's `webhook-timestamp` may be from the local clock
-/// before [`verify_webhook_signature`] rejects it as a replay.
+/// before [`verify_webhook_signature`] rejects it as stale.
 pub const WEBHOOK_TIMESTAMP_TOLERANCE: Duration = Duration::from_secs(300);
 
 /// Verify a signed webhook delivery (Standard Webhooks).
@@ -1040,6 +1040,10 @@ pub const WEBHOOK_TIMESTAMP_TOLERANCE: Duration = Duration::from_secs(300);
 /// `{webhook-id}.{webhook-timestamp}.{body}` and the timestamp is within
 /// [`WEBHOOK_TIMESTAMP_TOLERANCE`] of the local clock; otherwise
 /// [`Error::Validation`]. The comparison is constant-time.
+///
+/// This function is stateless and does not detect a duplicate delivery within
+/// the timestamp window. Persist accepted `webhook-id` values and reject a
+/// repeated ID before applying the event's side effects.
 ///
 /// # Request payload
 ///
@@ -1140,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_tampering_replay_and_bad_secret() {
+    fn rejects_tampering_stale_timestamps_and_bad_secret() {
         assert!(verify_at(SECRET, ID, TIMESTAMP, SIGNATURE, b"{}", NOW).is_err());
         assert!(verify_at(SECRET, "msg_other", TIMESTAMP, SIGNATURE, BODY, NOW).is_err());
         assert!(verify_at(SECRET, ID, TIMESTAMP, SIGNATURE, BODY, NOW + 301).is_err());

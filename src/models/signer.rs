@@ -34,6 +34,19 @@ pub struct Signer {
     pub has_accepted_terms: bool,
 }
 
+/// Updated signer state returned after accepting the platform terms.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SignerTermsAcceptance {
+    /// Full legal name.
+    pub full_name: String,
+    /// Email address, when recorded.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Whether the platform terms have been accepted.
+    pub has_accepted_terms: bool,
+}
+
 /// Signature image type a signer can upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

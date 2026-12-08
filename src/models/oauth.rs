@@ -61,8 +61,9 @@ pub struct TokenResponse {
     ///
     /// The SDK does not validate it. Before trusting its claims, verify the
     /// signature with the key from `jwks_uri` whose `kid` matches, and that
-    /// `iss` is `https://auth.assinafy.com.br`, `aud` is your client id,
-    /// `exp` is in the future and `nonce` matches the one you sent, if any.
+    /// `iss` exactly matches the discovered
+    /// [`AuthorizationServerMetadata::issuer`], `aud` is your client id, `exp`
+    /// is in the future and `nonce` matches the one you sent, if any.
     #[serde(default)]
     pub id_token: Option<String>,
 }

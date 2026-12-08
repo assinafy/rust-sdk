@@ -75,9 +75,9 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 3. Poll `documents().get(...)` with a deadline until `metadata_ready`; persist IDs so retries resume existing resources.
 4. Add tags by **name**, place fields, and call `assignments().estimate_cost(...)`.
 5. Create a `Virtual` or `Collect` assignment. Do not repeat document or assignment creation after an uncertain response.
-6. Deliver each private signing URL. The signer confirms the required email/WhatsApp contact with `confirm_data_only(...)`, records terms acceptance, completes verification, fills their own items, and signs. `confirm_data(...)` also fetches the profile afterward.
+6. Deliver each private signing URL. The signer confirms the required email/WhatsApp contact with `confirm_data_only(...)`, records terms acceptance with `accept_terms_with_result()`, completes verification, fills their own items, and signs. `confirm_data(...)` also fetches the profile afterward.
 7. Await a verified webhook or bounded polling; then download `ArtifactName::Certificated`, `Pades`, `CertificatePage`, or `Bundle`.
-8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Cancel an envelope's document through the envelope.
+8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Use `delete_if_unassigned(...)` for an atomic no-assignment guard. Cancel an envelope's document through the envelope.
 
 Allowed verification/notification pairs:
 

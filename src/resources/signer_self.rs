@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::http::HttpClient;
 use crate::models::{
     ArtifactName, Document, IdentityVerification, IdentityVerificationSession, SignDocumentItem,
-    Signer, SignerSelf, SignerType,
+    Signer, SignerSelf, SignerTermsAcceptance, SignerType,
 };
 use crate::pagination::Page;
 
@@ -466,7 +466,7 @@ impl<'a> SignerSelfApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Accept the platform terms.
+    /// Accept the platform terms and discard the returned signer state.
     ///
     /// `PUT /signers/accept-terms`.
     ///
@@ -489,6 +489,32 @@ impl<'a> SignerSelfApi<'a> {
             .http
             .request_signer(Method::PUT, "signers/accept-terms")?;
         self.http.send_no_content(req).await
+    }
+
+    /// Accept the platform terms and return the updated signer state.
+    ///
+    /// `PUT /signers/accept-terms`. Same request and errors as
+    /// [`accept_terms`](Self::accept_terms).
+    ///
+    /// # Request payload
+    ///
+    /// The request has no body. [`crate::Auth::AccessCode`] supplies the
+    /// required `signer-access-code` query parameter.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {
+    ///   "status": 200,
+    ///   "message": "",
+    ///   "data": {"full_name":"Maria Silva","email":"user@example.invalid","has_accepted_terms":true}
+    /// }
+    /// ```
+    pub async fn accept_terms_with_result(&self) -> Result<SignerTermsAcceptance> {
+        let req = self
+            .http
+            .request_signer(Method::PUT, "signers/accept-terms")?;
+        self.http.send_envelope(req).await
     }
 
     /// Stop automatic reminders for the signer's assignment or envelope.

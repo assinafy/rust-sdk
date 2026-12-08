@@ -4,6 +4,20 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.13.1] - 2026-12-08
+
+### Added
+
+- `DocumentsApi::delete_if_unassigned` atomically deletes only documents without an assignment.
+- `SignerSelfApi::accept_terms_with_result` exposes the signer state returned after terms
+  acceptance.
+
+### Changed
+
+- OAuth ID-token validation guidance uses the authorization server issuer returned by discovery.
+- Webhook signature guidance distinguishes timestamp freshness from application-owned delivery-ID
+  deduplication.
+
 ## [3.13.0] - 2026-12-07
 
 ### Added

@@ -67,7 +67,7 @@ pub use identity::{
 };
 pub use oauth::{AuthorizationServerMetadata, ProtectedResourceMetadata, TokenResponse, UserInfo};
 pub use scheduled_send::{ScheduledSend, ScheduledSendStatus, ScheduledSendType};
-pub use signer::{CertifiedCopyResult, Signer, SignerSelf, SignerType};
+pub use signer::{CertifiedCopyResult, Signer, SignerSelf, SignerTermsAcceptance, SignerType};
 pub use tag::Tag;
 pub use template::{
     Template, TemplateField, TemplatePage, TemplateRole, TemplateStatus, TemplateTagRef,

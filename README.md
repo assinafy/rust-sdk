@@ -75,9 +75,9 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 3. Consulte `documents().get(...)` com prazo máximo até `metadata_ready`; persista IDs para retomar recursos existentes.
 4. Adicione tags por **nome**, posicione campos e chame `assignments().estimate_cost(...)`.
 5. Crie assignment `Virtual` ou `Collect`. Não repita criação de documento ou assignment após resposta incerta.
-6. Entregue cada URL privada. O signatário confirma o contato email/WhatsApp exigido com `confirm_data_only(...)`, registra a aceitação dos termos, conclui a verificação, preenche seus itens e assina. `confirm_data(...)` também consulta o perfil depois.
+6. Entregue cada URL privada. O signatário confirma o contato email/WhatsApp exigido com `confirm_data_only(...)`, registra a aceitação dos termos com `accept_terms_with_result()`, conclui a verificação, preenche seus itens e assina. `confirm_data(...)` também consulta o perfil depois.
 7. Aguarde webhook verificado ou polling limitado; baixe `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
-8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Cancele documentos de envelope pelo envelope.
+8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Use `delete_if_unassigned(...)` como proteção atômica contra assignments. Cancele documentos de envelope pelo envelope.
 
 Pares permitidos de verificação/notificação:
 

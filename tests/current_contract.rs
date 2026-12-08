@@ -314,6 +314,46 @@ async fn signer_can_stop_automatic_reminders_with_only_the_access_code() {
 }
 
 #[tokio::test]
+async fn signer_accept_terms_exposes_the_updated_state() {
+    let (client, server) = mock(json!({
+        "full_name":"Maria Silva",
+        "email":"user@example.invalid",
+        "has_accepted_terms":true
+    }));
+    let accepted = client
+        .with_auth(Auth::AccessCode("sentinel-code".into()))
+        .signer_self()
+        .accept_terms_with_result()
+        .await
+        .unwrap();
+    assert_eq!(accepted.full_name, "Maria Silva");
+    assert_eq!(accepted.email.as_deref(), Some("user@example.invalid"));
+    assert!(accepted.has_accepted_terms);
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.url.path(), "/v1/signers/accept-terms");
+    assert_eq!(
+        request.url.query_pairs().collect::<Vec<_>>(),
+        [("signer-access-code".into(), "sentinel-code".into())]
+    );
+    assert_eq!(request.body, serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn signer_accept_terms_keeps_the_compatibility_empty_response() {
+    let (client, server) = mock(json!([]));
+    client
+        .with_auth(Auth::AccessCode("sentinel-code".into()))
+        .signer_self()
+        .accept_terms()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "PUT");
+    assert_eq!(request.url.path(), "/v1/signers/accept-terms");
+}
+
+#[tokio::test]
 async fn confirmation_compatibility_method_reads_profile_after_confirming_once() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -405,6 +445,26 @@ async fn document_cancel_puts_without_body_and_returns_the_kept_document() {
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Config(_)));
+}
+
+#[tokio::test]
+async fn document_delete_if_unassigned_sends_the_atomic_guard() {
+    let (client, server) = mock(json!([]));
+    client
+        .with_auth(Auth::ApiKey("sentinel-key".into()))
+        .documents()
+        .delete_if_unassigned("document")
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(request.method, "DELETE");
+    assert_eq!(request.url.path(), "/v1/documents/document");
+    assert_eq!(
+        request.url.query_pairs().collect::<Vec<_>>(),
+        [("unassigned_only".into(), "true".into())]
+    );
+    assert_eq!(request.body, serde_json::Value::Null);
+    assert_eq!(request.headers["x-api-key"], "sentinel-key");
 }
 
 #[tokio::test]
