@@ -4,6 +4,47 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.14.0] - 2026-12-11
+
+### Added
+
+- Teams through `Client::teams(account)`: list, create, update and delete teams (optionally
+  moving what they hold), add and remove members, move a team's documents and envelopes, and
+  read or set a member's credential reach. Typed `Team`, `TeamVisibility`, `MemberCredentials`,
+  `OAuthGrantReach`, `TeamMembersAdded` and `TeamMoveResult`, with `TeamBody` and
+  `MemberCredentialsBody`.
+- `DocumentsApi::move_to_team` and `EnvelopesApi::move_to_team`; `team_id` on
+  `UploadDocumentRequest`, `TemplateDocumentOptions`, `Document` and `DocumentEnvelope`.
+- Workspace identity: `AccountApi::identity` and `AccountApi::update_identity` with
+  `UpdateAccountIdentityBody`, `AccountIdentity` and `AccountAddress`.
+- `SignerSelfApi::set_language`, plus `language` on `Signer`, `SignerSelf`, `AssignmentSigner`,
+  `DeclinedBy` and `UserProfile`.
+- `AccountUsage::kind` and `AccountUsage::features` (`SubscriptionType`, `SubscriptionFeature`).
+- `scope::TEAMS_READ` and `scope::TEAMS_WRITE`.
+- `#[must_use]` on request builders and `ClientBuilder`.
+
+### Changed
+
+- A collect assignment can be created without `signers` when its entries place the signers'
+  fields. Scheduling an assignment requires `signers`: a body with only the legacy `signer_ids`
+  alias, which the scheduled-send route answers with `400`, is refused before sending.
+- `SearchDocumentsRequest::new("")` omits the empty `search` parameter, so status, envelope and
+  sort filters work alone.
+- An assignment `method` this version does not know decodes as `None` instead of failing the
+  response. Notification preferences, embed responses and assignment summaries tolerate missing
+  fields.
+- `VerifyCodeBody` never serializes the signer access code.
+- serde 1.0.230 and compatible patch updates of other dependencies.
+
+### Fixed
+
+- An HTTPS client no longer follows a download redirect or a discovery URL to plain HTTP on a
+  loopback host.
+- Envelope responses without `signing_urls` decode.
+- Request and response documentation for document deletion, signer-scoped document reads, signing
+  results, token re-sends, template list items, identity reviews, WhatsApp notification buttons,
+  push preferences, webhook endpoint updates and OAuth discovery metadata.
+
 ## [3.13.1] - 2026-12-08
 
 ### Added

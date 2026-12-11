@@ -113,6 +113,7 @@ impl<'a> ScheduledSendsApi<'a> {
 
 /// Paged scheduled sends, optionally restricted to one document.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListScheduledSendsRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -160,12 +161,7 @@ impl ListScheduledSendsRequest<'_> {
         if let Some(id) = self.document_id {
             query.push(("document_id", id));
         }
-        if let Some(page) = self.page {
-            query.push(("page", page.to_string()));
-        }
-        if let Some(count) = self.per_page {
-            query.push(("per-page", count.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
         let req = self
             .http
             .request_workspace(Method::GET, &path)?

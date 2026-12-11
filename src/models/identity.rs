@@ -97,7 +97,7 @@ pub struct SignerIdentityReview {
     pub id: String,
     /// Latest verification state.
     pub status: IdentityVerificationStatus,
-    /// Provider name, such as `AssinafyVerify`.
+    /// Provider name, when returned. Not part of the published contract.
     #[serde(default)]
     pub provider: Option<String>,
     /// Verification method used by this signer.

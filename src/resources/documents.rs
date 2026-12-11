@@ -82,12 +82,7 @@ impl ListDocumentsRequest {
 
     fn into_query(self) -> Vec<(&'static str, String)> {
         let mut q = Vec::new();
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.search {
             q.push(("search", v));
         }
@@ -123,7 +118,8 @@ pub struct SearchDocumentsRequest {
 }
 
 impl SearchDocumentsRequest {
-    /// Build a search request for the given free-text term.
+    /// Build a search request for the given free-text term. An empty term is
+    /// not sent, so `new("")` filters by status, envelope or sort alone.
     pub fn new<S: Into<String>>(term: S) -> Self {
         Self {
             search: term.into(),
@@ -167,7 +163,10 @@ impl SearchDocumentsRequest {
     }
 
     fn into_query(self) -> Vec<(&'static str, String)> {
-        let mut q = vec![("search", self.search)];
+        let mut q = Vec::new();
+        if !self.search.is_empty() {
+            q.push(("search", self.search));
+        }
         if let Some(v) = self.envelope_id {
             q.push(("envelope_id", v));
         }
@@ -177,12 +176,7 @@ impl SearchDocumentsRequest {
         if let Some(v) = self.sort {
             q.push(("sort", v));
         }
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         q
     }
 }
@@ -192,25 +186,43 @@ impl SearchDocumentsRequest {
 /// The API requires a `file` part holding a PDF, DOC, DOCX or ODT file
 /// (≤ 25 MB, ≤ 2000 pages). The part's MIME type follows the file name's
 /// extension (`.pdf`, `.doc`, `.docx`, `.odt`) and defaults to
-/// `application/pdf`.
-pub struct UploadDocumentRequest(FilePart);
+/// `application/pdf`. An optional `team_id` text part files the document
+/// under a team.
+pub struct UploadDocumentRequest {
+    file: FilePart,
+    team_id: Option<String>,
+}
 
 impl UploadDocumentRequest {
     /// Construct from in-memory bytes.
     pub fn from_bytes<S: Into<String>>(filename: S, bytes: impl Into<Bytes>) -> Self {
-        Self(FilePart::new(filename.into(), bytes.into(), DOCUMENT_TYPES))
+        Self::from_part(FilePart::new(filename.into(), bytes.into(), DOCUMENT_TYPES))
     }
 
     /// Construct by reading a local file.
     pub async fn from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         FilePart::read(path.as_ref(), DOCUMENT_TYPES)
             .await
-            .map(Self)
+            .map(Self::from_part)
+    }
+
+    fn from_part(file: FilePart) -> Self {
+        Self {
+            file,
+            team_id: None,
+        }
     }
 
     /// Override the MIME type inferred from the file name.
     pub fn content_type<S: Into<String>>(mut self, mime: S) -> Self {
-        self.0.mime = mime.into();
+        self.file.mime = mime.into();
+        self
+    }
+
+    /// File the document under a team the caller belongs to (owners: any
+    /// team). Without it, the whole workspace sees the document.
+    pub fn team_id<S: Into<String>>(mut self, team_id: S) -> Self {
+        self.team_id = Some(team_id.into());
         self
     }
 }
@@ -379,9 +391,7 @@ impl<'a> DocumentsApi<'a> {
             .path(&["accounts", account_id.as_ref(), "documents"])?;
         let query = req.into_query();
         let mut request = self.http.request(Method::GET, &path)?;
-        if !query.is_empty() {
-            request = request.query(&query);
-        }
+        request = request.query(&query);
         self.http.send_paged(request).await
     }
 
@@ -398,13 +408,18 @@ impl<'a> DocumentsApi<'a> {
     ///
     /// # Request payload
     ///
-    /// Multipart form (`multipart/form-data`) with a binary `file` part.
+    /// Multipart form (`multipart/form-data`) with a binary `file` part and,
+    /// when [`UploadDocumentRequest::team_id`] is set, a `team_id` text part.
     ///
     /// ```text
     /// Content-Disposition: form-data; name="file"; filename="example.pdf"
     /// Content-Type: application/pdf
     ///
     /// <file bytes>
+    ///
+    /// Content-Disposition: form-data; name="team_id"
+    ///
+    /// 10a3f2c4e5d6b7a8c9d0e1f2a3b4
     /// ```
     ///
     /// # Response payload
@@ -426,7 +441,10 @@ impl<'a> DocumentsApi<'a> {
         let path = self
             .http
             .path(&["accounts", account_id.as_ref(), "documents"])?;
-        let form = upload.0.into_form()?;
+        let mut form = upload.file.into_form()?;
+        if let Some(team_id) = upload.team_id {
+            form = form.text("team_id", team_id);
+        }
         let req = self.http.request(Method::POST, &path)?.multipart(form);
         self.http.send_data(req).await
     }
@@ -472,7 +490,10 @@ impl<'a> DocumentsApi<'a> {
 
     /// Retrieve a document.
     ///
-    /// `GET /documents/{document_id}`.
+    /// `GET /documents/{document_id}`. With a signer access code the
+    /// assignment carries only that signer's own items (no other signers,
+    /// signing links, copy receivers or summary), and a closed code answers
+    /// `410`.
     ///
     /// # Request payload
     ///
@@ -565,8 +586,12 @@ impl<'a> DocumentsApi<'a> {
 
     /// Delete a document.
     ///
-    /// `DELETE /documents/{documentId}`. Only documents in a deletable status
-    /// (see [`statuses`](Self::statuses)) may be removed.
+    /// `DELETE /documents/{documentId}`. A document pending signature or
+    /// identity review is cancelled first and its signers and owner are told.
+    /// Certificated or processing documents answer `400`, and a document of an
+    /// envelope with an open document answers `409 EnvelopeOpen`. Use
+    /// [`delete_if_unassigned`](Self::delete_if_unassigned) to delete only a
+    /// document without an assignment.
     ///
     /// # Request payload
     ///
@@ -645,9 +670,48 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_envelope(req).await
     }
 
+    /// File a document under a team, or under none (`None` sends JSON `null`,
+    /// owners only), where the whole workspace sees it. An owner moves any
+    /// document; its sender moves it into a team they belong to. A document of
+    /// an envelope moves with its envelope.
+    ///
+    /// `PUT /documents/{document_id}/team`.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// {"team_id": "10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status": 200, "message": "", "data": {
+    ///   "resource": "document", "id": "103b03a4e5f14a2c9d7e0011a2b3", "account_id": "acc_1234567890abcdef12345678",
+    ///   "template_id": null, "team_id": "10a3f2c4e5d6b7a8c9d0e1f2a3b4", "name": "contract.pdf",
+    ///   "status": "metadata_ready", "is_closed": false, "tags": [],
+    ///   "created_at": "2026-12-01T12:00:00Z", "updated_at": "2026-12-02T09:30:00Z"
+    /// }}
+    /// ```
+    pub async fn move_to_team<S: AsRef<str>>(
+        &self,
+        document_id: S,
+        team_id: Option<&str>,
+    ) -> Result<Document> {
+        let path = self
+            .http
+            .path(&["documents", document_id.as_ref(), "team"])?;
+        let req = self
+            .http
+            .request_workspace(Method::PUT, &path)?
+            .json(&serde_json::json!({ "team_id": super::team_destination(team_id)? }));
+        self.http.send_envelope(req).await
+    }
+
     /// Download an artifact (raw bytes + content type).
     ///
-    /// `GET /documents/{document_id}/download/{artifact_name}`.
+    /// `GET /documents/{document_id}/download/{artifact_name}`. A signer access
+    /// code may download only `original` (`403` otherwise).
     ///
     /// [`ArtifactName::Thumbnail`] is transparently redirected to
     /// [`download_thumbnail`](Self::download_thumbnail) — the
@@ -904,5 +968,20 @@ impl<'a> DocumentsApi<'a> {
             .path(&["documents", signature_hash.as_ref(), "verify"])?;
         let req = self.http.request_public(Method::GET, &path)?;
         self.http.send_envelope(req).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_search_omits_an_empty_term() {
+        let query = SearchDocumentsRequest::new("")
+            .status("pending_signature")
+            .into_query();
+        assert_eq!(query, [("status", "pending_signature".to_owned())]);
+        let query = SearchDocumentsRequest::new("contract").into_query();
+        assert_eq!(query, [("search", "contract".to_owned())]);
     }
 }

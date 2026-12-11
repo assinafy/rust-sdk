@@ -47,45 +47,34 @@ pub struct CostBreakdownItem {
 #[non_exhaustive]
 pub struct CostEstimate {
     /// Documents consumed (always 1 for assignments).
-    #[serde(default)]
     pub documents: f64,
     /// Notification credits required.
-    #[serde(default)]
     pub credits: f64,
     /// Whether the operation requires purchasing an extra document credit.
-    #[serde(default)]
     pub needs_extra_document: bool,
     /// Cost of an extra document credit, when needed.
-    #[serde(default)]
     pub extra_document_cost: f64,
     /// Total credits to charge.
-    #[serde(default)]
     pub total_credits: f64,
-    /// Legacy name for `total_credits`.
-    #[serde(default)]
+    /// Total as named by reminder estimates (`estimate-resend-cost`); mirrors
+    /// `total_credits`.
     pub total: f64,
     /// Itemised breakdown.
-    #[serde(default)]
     pub breakdown: Vec<CostBreakdownItem>,
     /// Current document credit balance. Positive infinity means unlimited
     /// (`null` on the JSON wire), preserving this field's numeric API.
-    #[serde(default)]
     pub document_balance: f64,
     /// Current notification credit balance. Positive infinity means unlimited
     /// (`null` on the JSON wire).
-    #[serde(default)]
     pub credit_balance: f64,
     /// Whether the account has the resources to proceed.
-    #[serde(default)]
     pub has_sufficient_resources: bool,
-    /// Legacy name for `has_sufficient_resources`.
-    #[serde(default)]
+    /// Sufficiency as named by reminder estimates (`estimate-resend-cost`);
+    /// mirrors `has_sufficient_resources`.
     pub has_sufficient_credits: bool,
     /// Reason the operation is blocked, when applicable.
-    #[serde(default)]
     pub blocking_reason: Option<BlockingReason>,
     /// Optional human-readable explanation.
-    #[serde(default)]
     pub message: Option<String>,
 }
 

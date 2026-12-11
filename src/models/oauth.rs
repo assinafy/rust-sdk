@@ -185,7 +185,7 @@ pub struct ProtectedResourceMetadata {
 ///   "jwks_uri": "https://auth.assinafy.com.br/.well-known/jwks.json",
 ///   "scopes_supported": ["documents:read", "openid"],
 ///   "response_types_supported": ["code"],
-///   "grant_types_supported": ["authorization_code", "refresh_token"],
+///   "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"],
 ///   "code_challenge_methods_supported": ["S256"],
 ///   "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
 ///   "authorization_response_iss_parameter_supported": true,

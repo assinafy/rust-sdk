@@ -257,7 +257,7 @@ impl UsersApi<'_> {
     /// No body or query parameters.
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"SignerViewed":true,"SignerSigned":true}}
+    /// {"status":200,"message":"","data":{"SignerViewed":true,"SignerSigned":true,"DocumentCompleted":true,"SignerDeclined":true,"DocumentAboutToExpire":true,"DocumentExpired":true,"SignerIdentityReviewRequired":true,"SignerWhatsappFailed":true}}
     /// ```
     pub async fn push_preferences(&self) -> Result<crate::models::user::PushPreferences> {
         let req = self
@@ -273,7 +273,7 @@ impl UsersApi<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"SignerViewed":false,"SignerSigned":true}}
+    /// {"status":200,"message":"","data":{"SignerViewed":false,"SignerSigned":true,"DocumentCompleted":true,"SignerDeclined":true,"DocumentAboutToExpire":true,"DocumentExpired":true,"SignerIdentityReviewRequired":true,"SignerWhatsappFailed":true}}
     /// ```
     pub async fn update_push_preferences(
         &self,

@@ -382,6 +382,7 @@ impl TerminateContractBody {
 
 /// Builder for `GET /accounts/{account_id}/contracts`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListContractsRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -572,17 +573,10 @@ impl<'a> ListContractsRequest<'a> {
         if self.expand_document {
             query.push(("expand", "document".into()));
         }
-        if let Some(value) = self.page {
-            query.push(("page", value.to_string()));
-        }
-        if let Some(value) = self.per_page {
-            query.push(("per-page", value.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
 
         let mut request = self.http.request(Method::GET, &path)?;
-        if !query.is_empty() {
-            request = request.query(&query);
-        }
+        request = request.query(&query);
         self.http.send_paged(request).await
     }
 }

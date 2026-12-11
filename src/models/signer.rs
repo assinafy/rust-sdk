@@ -32,6 +32,10 @@ pub struct Signer {
     /// Whether the signer has accepted the platform terms.
     #[serde(default)]
     pub has_accepted_terms: bool,
+    /// Language chosen on the signing page (`pt-BR` or `en`), kept for the
+    /// signer's later requests and e-mails in the workspace. `None` until chosen.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// Updated signer state returned after accepting the platform terms.
@@ -90,6 +94,9 @@ pub struct SignerSelf {
     /// Whether the signer has accepted the platform terms.
     #[serde(default)]
     pub has_accepted_terms: bool,
+    /// Language chosen on the signing page (`pt-BR` or `en`). `None` until chosen.
+    #[serde(default)]
+    pub language: Option<String>,
     /// Whether the signer has uploaded a signature image.
     #[serde(default)]
     pub has_signature: bool,

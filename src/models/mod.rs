@@ -28,13 +28,15 @@ pub mod oauth;
 pub mod scheduled_send;
 pub mod signer;
 pub mod tag;
+pub mod team;
 pub mod template;
 pub mod user;
 pub mod webhook;
 
 pub use account::{
-    Account, AccountBalances, AccountLimits, AccountTheme, AccountUsage, Balance, DocumentStatsRow,
-    NotificationPolicy, NotificationPolicyEvents, NotificationSenderType, SigningFeatures,
+    Account, AccountAddress, AccountBalances, AccountIdentity, AccountLimits, AccountTheme,
+    AccountUsage, Balance, DocumentStatsRow, NotificationPolicy, NotificationPolicyEvents,
+    NotificationSenderType, SigningFeatures, SubscriptionFeature, SubscriptionType,
 };
 pub use activity::{Activity, ActivityOrigin};
 pub use assignment::{
@@ -69,6 +71,9 @@ pub use oauth::{AuthorizationServerMetadata, ProtectedResourceMetadata, TokenRes
 pub use scheduled_send::{ScheduledSend, ScheduledSendStatus, ScheduledSendType};
 pub use signer::{CertifiedCopyResult, Signer, SignerSelf, SignerTermsAcceptance, SignerType};
 pub use tag::Tag;
+pub use team::{
+    MemberCredentials, OAuthGrantReach, Team, TeamMembersAdded, TeamMoveResult, TeamVisibility,
+};
 pub use template::{
     Template, TemplateField, TemplatePage, TemplateRole, TemplateStatus, TemplateTagRef,
 };
@@ -77,3 +82,15 @@ pub use webhook::{
     WebhookDispatch, WebhookDispatchKind, WebhookEndpoint, WebhookEndpointSecret, WebhookEvent,
     WebhookEventTypeInfo, WebhookSubscription,
 };
+
+// Decode a value of an exhaustive public enum, reading a future server value as
+// `None` instead of failing the whole response.
+fn unknown_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use serde::Deserialize;
+    Ok(Option::<serde_json::Value>::deserialize(deserializer)?
+        .and_then(|value| serde_json::from_value(value).ok()))
+}

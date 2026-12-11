@@ -93,6 +93,9 @@
 //! * `rustls-tls` *(default)* — TLS via [rustls].
 //! * `native-tls` — TLS via the operating system's native stack.
 //!
+//! Enable one of them: without a TLS feature the client can reach only
+//! loopback HTTP URLs.
+//!
 //! [rustls]: https://docs.rs/rustls
 
 #![deny(missing_docs)]

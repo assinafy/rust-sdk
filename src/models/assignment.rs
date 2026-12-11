@@ -290,6 +290,9 @@ pub struct AssignmentSigner {
     /// Delivery history for notifications sent to this signer.
     #[serde(default, deserialize_with = "null_as_default")]
     pub notification_history: Vec<NotificationHistoryEntry>,
+    /// Language the signer chose for the signing page and e-mails, if any.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -412,8 +415,10 @@ impl fmt::Debug for SigningUrl {
 #[non_exhaustive]
 pub struct AssignmentSummary {
     /// Total signers in the assignment.
+    #[serde(default)]
     pub signer_count: u32,
     /// Number of signers that have completed all their items.
+    #[serde(default)]
     pub completed_count: u32,
     /// Per-signer summary.
     #[serde(default)]
@@ -458,8 +463,8 @@ pub struct Assignment {
     /// Email of the user that created the assignment.
     #[serde(default)]
     pub sender_email: Option<String>,
-    /// Delivery method.
-    #[serde(default)]
+    /// Delivery method; `None` for a value this SDK version does not know.
+    #[serde(default, deserialize_with = "super::unknown_as_none")]
     pub method: Option<AssignmentMethod>,
     /// Assignment status, outside the published contract; present when returned.
     #[serde(default)]
@@ -600,6 +605,17 @@ impl fmt::Debug for WhatsAppButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assignment_reads_an_unknown_method_as_none() {
+        let decode = |method: &str| {
+            serde_json::from_value::<Assignment>(serde_json::json!({"id": "a", "method": method}))
+                .unwrap()
+                .method
+        };
+        assert_eq!(decode("collect"), Some(AssignmentMethod::Collect));
+        assert_eq!(decode("hybrid"), None);
+    }
 
     #[test]
     fn whatsapp_button_debug_redacts_signer_credentials() {

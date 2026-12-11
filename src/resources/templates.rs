@@ -45,6 +45,7 @@ impl CreateTemplateRequest {
 
 /// Builder for `GET /accounts/{account_id}/templates`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListTemplatesRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -101,8 +102,8 @@ impl<'a> ListTemplatesRequest<'a> {
     ///
     /// `GET /accounts/{account_id}/templates`. Pagination is carried in
     /// `X-Pagination-*` response headers; the body is the enveloped array.
-    /// List items omit `resource`, `default_document_tags`, and per-page
-    /// `fields` — [`TemplatesApi::get`] returns all three.
+    /// List items omit `resource` and `default_document_tags`;
+    /// [`TemplatesApi::get`] returns both.
     ///
     /// # Request payload
     ///
@@ -120,7 +121,7 @@ impl<'a> ListTemplatesRequest<'a> {
     ///   {
     ///     "id": "103b03b8e5f14a2c9d7e0011a2b3",
     ///     "name": "service-agreement.pdf",
-    ///     "document_name": "Service Agreement",
+    ///     "document_name": "service-agreement.pdf",
     ///     "message": "Please review and sign.",
     ///     "status": "ready",
     ///     "pages": [
@@ -144,12 +145,7 @@ impl<'a> ListTemplatesRequest<'a> {
             .path(&["accounts", self.account_id, "templates"])?;
         let mut req = self.http.request(Method::GET, &path)?;
         let mut q: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.search {
             q.push(("search", v));
         }
@@ -162,9 +158,7 @@ impl<'a> ListTemplatesRequest<'a> {
         if !self.tags.is_empty() {
             q.push(("tags", self.tags.join(",")));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_paged(req).await
     }
 }
@@ -393,6 +387,9 @@ pub struct TemplateDocumentOptions {
     pub idempotency_key: Option<String>,
     /// Template role IDs whose signers should use embedded sessions.
     pub embedded_role_ids: Vec<String>,
+    /// Team to file the created document under; `None` leaves it visible to
+    /// the whole workspace.
+    pub team_id: Option<String>,
 }
 
 impl TemplateDocumentOptions {
@@ -411,6 +408,12 @@ impl TemplateDocumentOptions {
     /// Mark the signer assigned to a template role as embedded.
     pub fn embedded_role(mut self, role_id: impl Into<String>) -> Self {
         self.embedded_role_ids.push(role_id.into());
+        self
+    }
+
+    /// File the created document under a team the caller belongs to.
+    pub fn team_id(mut self, team_id: impl Into<String>) -> Self {
+        self.team_id = Some(team_id.into());
         self
     }
 }
@@ -863,7 +866,7 @@ impl<'a> TemplatesApi<'a> {
     /// Optional header: `Idempotency-Key: unique-document-key`.
     ///
     /// ```json
-    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true}],"max_total_credits":1.5}
+    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true}],"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
     /// ```
     ///
     /// # Response payload
@@ -882,6 +885,9 @@ impl<'a> TemplatesApi<'a> {
         let mut payload = serde_json::to_value(body)?;
         if let Some(ceiling) = options.max_total_credits {
             payload["max_total_credits"] = serde_json::json!(ceiling);
+        }
+        if let Some(team_id) = &options.team_id {
+            payload["team_id"] = serde_json::json!(team_id);
         }
         for id in &options.embedded_role_ids {
             let signer = payload["signers"]

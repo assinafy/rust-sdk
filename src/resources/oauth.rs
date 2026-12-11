@@ -37,6 +37,12 @@ pub mod scope {
     /// Change or deactivate the webhook subscription, manage endpoints, enable
     /// or rotate an endpoint's signing secret, and re-send a delivery.
     pub const WEBHOOKS_WRITE: &str = "webhooks:write";
+    /// List the workspace's teams.
+    pub const TEAMS_READ: &str = "teams:read";
+    /// Create, change and delete teams, add or remove their members, and move
+    /// everything a team holds, for an owner who authorized the app. Never a
+    /// member's credentials.
+    pub const TEAMS_WRITE: &str = "teams:write";
     /// Identify the authenticated user and enable `GET /oauth/userinfo`.
     pub const OPENID: &str = "openid";
     /// Include the user's name in the `id_token`/userinfo claims.
@@ -699,6 +705,8 @@ impl<'a> OAuthApi<'a> {
     ///     "templates:write",
     ///     "account:read",
     ///     "webhooks:write",
+    ///     "teams:read",
+    ///     "teams:write",
     ///     "openid",
     ///     "profile",
     ///     "email"
@@ -742,13 +750,20 @@ impl<'a> OAuthApi<'a> {
     ///     "templates:read",
     ///     "templates:write",
     ///     "account:read",
+    ///     "webhooks:write",
+    ///     "teams:read",
+    ///     "teams:write",
     ///     "openid",
     ///     "profile",
     ///     "email",
     ///     "offline_access"
     ///   ],
     ///   "response_types_supported": ["code"],
-    ///   "grant_types_supported": ["authorization_code", "refresh_token"],
+    ///   "grant_types_supported": [
+    ///     "authorization_code",
+    ///     "refresh_token",
+    ///     "urn:ietf:params:oauth:grant-type:token-exchange"
+    ///   ],
     ///   "code_challenge_methods_supported": ["S256"],
     ///   "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
     ///   "authorization_response_iss_parameter_supported": true,

@@ -82,7 +82,7 @@ pub struct Account {
     #[serde(default)]
     pub secondary_color: Option<String>,
     /// Actor shown as the sender of signature-request notifications.
-    #[serde(default, deserialize_with = "deserialize_notification_sender_type")]
+    #[serde(default, deserialize_with = "super::unknown_as_none")]
     pub notification_sender_type: Option<NotificationSenderType>,
     /// Limits of the workspace's current plan. Returned only by the by-id
     /// account endpoint.
@@ -94,16 +94,6 @@ pub struct Account {
     /// ISO-8601 creation timestamp.
     #[serde(default)]
     pub created_at: Option<String>,
-}
-
-fn deserialize_notification_sender_type<'de, D>(
-    deserializer: D,
-) -> Result<Option<NotificationSenderType>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Ok(Option::<serde_json::Value>::deserialize(deserializer)?
-        .and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// Branding/theme information for an account.
@@ -178,13 +168,15 @@ pub struct DocumentStatsRow {
     pub signature_requests_notification_email: u64,
     /// Requests for which WhatsApp was a notification channel.
     pub signature_requests_notification_whatsapp: u64,
-    /// Requests sent without a notification (`Bypass`).
+    /// Requests sent without a notification (`Bypass`). Outside the published
+    /// contract; `0` when absent.
     pub signature_requests_notification_bypass: u64,
     /// Requests verified by an e-mail token.
     pub signature_requests_verification_email: u64,
     /// Requests verified by a WhatsApp token.
     pub signature_requests_verification_whatsapp: u64,
-    /// Requests signed without token verification (`Bypass`).
+    /// Requests signed without token verification (`Bypass`). Outside the
+    /// published contract; `0` when absent.
     pub signature_requests_verification_bypass: u64,
     /// Requests verified with an ICP-Brasil digital certificate.
     pub signature_requests_verification_digital_certificate: u64,
@@ -354,7 +346,8 @@ pub struct SigningFeatures {
     /// WhatsApp notifications and verification.
     #[serde(rename = "WhatsappNotification", default)]
     pub whatsapp_notification: bool,
-    /// Signing without a verification code.
+    /// Signing without a verification code. Outside the published contract;
+    /// `false` when absent.
     #[serde(rename = "VerificationBypass", default)]
     pub verification_bypass: bool,
     /// Embedded signing.
@@ -402,6 +395,153 @@ pub struct AccountUsage {
     /// Document and credit balances.
     #[serde(default)]
     pub balances: AccountBalances,
+    /// Subscription kind: a standard plan or a custom contract.
+    #[serde(default, rename = "type")]
+    pub kind: Option<SubscriptionType>,
+    /// Features the subscription includes.
+    #[serde(default)]
+    pub features: Vec<SubscriptionFeature>,
+}
+
+/// Kind of subscription behind a workspace's usage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SubscriptionType {
+    /// A standard plan.
+    Plan,
+    /// An enterprise custom contract.
+    CustomContract,
+    /// A future server value.
+    #[serde(untagged)]
+    Unknown(String),
+}
+
+/// A feature included in the workspace's subscription.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SubscriptionFeature {
+    /// Feature identifier.
+    pub id: String,
+    /// Internal feature code.
+    #[serde(default)]
+    pub code: String,
+    /// Human-readable feature name.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// The person or company behind a workspace: CPF or CNPJ, legal name,
+/// address and contact. Every field is `None` before an identity is saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountIdentity {
+    /// Identity identifier.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// CPF (11 digits) or CNPJ (14 characters, may be alphanumeric).
+    #[serde(default)]
+    pub taxpayer_id: Option<String>,
+    /// Full name of the person, or trading name of the company.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Contact phone number.
+    #[serde(default)]
+    pub phone_number: Option<String>,
+    /// Contact e-mail address.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Municipal registration.
+    #[serde(default)]
+    pub municipal_inscription: Option<String>,
+    /// State registration.
+    #[serde(default)]
+    pub state_inscription: Option<String>,
+    /// Legal name of the company.
+    #[serde(default)]
+    pub company: Option<String>,
+    /// Postal address.
+    #[serde(default)]
+    pub address: AccountAddress,
+    /// Creation time in ISO 8601 format; `None` until an identity exists.
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// Last update time in ISO 8601 format.
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+/// Postal address of a workspace identity, used in responses and in partial
+/// updates (unset fields are not sent). Build one from `AccountAddress::default()`;
+/// the first save requires `line1`, `house_number`, `neighborhood` and `postal_code`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccountAddress {
+    /// Street.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line1: Option<String>,
+    /// Complement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line2: Option<String>,
+    /// House number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house_number: Option<String>,
+    /// Neighborhood.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    /// City.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// State.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Postal code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postal_code: Option<String>,
+}
+
+impl AccountAddress {
+    /// Set the street.
+    pub fn line1(mut self, line1: impl Into<String>) -> Self {
+        self.line1 = Some(line1.into());
+        self
+    }
+
+    /// Set the house number.
+    pub fn house_number(mut self, house_number: impl Into<String>) -> Self {
+        self.house_number = Some(house_number.into());
+        self
+    }
+
+    /// Set the neighborhood.
+    pub fn neighborhood(mut self, neighborhood: impl Into<String>) -> Self {
+        self.neighborhood = Some(neighborhood.into());
+        self
+    }
+
+    /// Set the postal code.
+    pub fn postal_code(mut self, postal_code: impl Into<String>) -> Self {
+        self.postal_code = Some(postal_code.into());
+        self
+    }
+
+    /// Set the complement.
+    pub fn line2(mut self, line2: impl Into<String>) -> Self {
+        self.line2 = Some(line2.into());
+        self
+    }
+
+    /// Set the city.
+    pub fn city(mut self, city: impl Into<String>) -> Self {
+        self.city = Some(city.into());
+        self
+    }
+
+    /// Set the state.
+    pub fn state(mut self, state: impl Into<String>) -> Self {
+        self.state = Some(state.into());
+        self
+    }
 }
 
 #[cfg(test)]

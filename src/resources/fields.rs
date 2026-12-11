@@ -196,6 +196,7 @@ impl ValidateFieldEntry {
 /// `include_inactive` / `include_standard` toggles and [`send`](Self::send)
 /// returns a plain [`Vec`].
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListFieldsRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -263,9 +264,7 @@ impl<'a> ListFieldsRequest<'a> {
         if let Some(v) = self.include_standard {
             q.push(("include_standard", v.to_string()));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_envelope(req).await
     }
 }

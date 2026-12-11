@@ -61,7 +61,9 @@ pub struct Template {
     pub id: String,
     /// Template (PDF) filename.
     pub name: String,
-    /// Default document name when creating a document from this template.
+    /// Uploaded file name, which a template update can change. Documents
+    /// created from the template take the name sent on creation, or the
+    /// template's `name`.
     #[serde(default)]
     pub document_name: Option<String>,
     /// Default invitation message.

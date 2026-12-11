@@ -9,7 +9,7 @@ use crate::http::{HttpClient, transport};
 use crate::resources::{
     AccountApi, AccountsApi, ActivitiesApi, AssignmentsApi, ContractsApi, DocumentsApi,
     EmbeddedSigningApi, EnvelopesApi, FieldsApi, OAuthApi, PublicApi, ScheduledSendsApi,
-    SignerSelfApi, SignersApi, TagsApi, TemplatesApi, UsersApi, WebhooksApi,
+    SignerSelfApi, SignersApi, TagsApi, TeamsApi, TemplatesApi, UsersApi, WebhooksApi,
 };
 
 /// Default user-agent used by the SDK.
@@ -149,6 +149,11 @@ impl Client {
         TagsApi::new(&self.http, account_id.into())
     }
 
+    /// Teams and member credential reach within an account.
+    pub fn teams<S: Into<String>>(&self, account_id: S) -> TeamsApi<'_> {
+        TeamsApi::new(&self.http, account_id.into())
+    }
+
     /// Field-definition CRUD and validation operations.
     pub fn fields<S: Into<String>>(&self, account_id: S) -> FieldsApi<'_> {
         FieldsApi::new(&self.http, account_id.into())
@@ -194,6 +199,7 @@ impl std::fmt::Debug for Client {
 ///     .unwrap();
 /// ```
 #[derive(Default, Clone)]
+#[must_use = "call `.build()` to create the client"]
 pub struct ClientBuilder {
     base_url: Option<BaseUrl>,
     auth: Option<Auth>,

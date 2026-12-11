@@ -2,8 +2,8 @@ mod common;
 
 use assinafy::models::{AssignmentMethod, ScheduledSend, ScheduledSendStatus, SignerCapacity};
 use assinafy::resources::{
-    AssignmentCreateOptions, CreateAssignmentBody, CreateEnvelopeBody, EnvelopeDocumentBody,
-    EnvelopeSignerConfig, ReminderFrequency,
+    AssignmentCreateOptions, AssignmentEntry, AssignmentField, CreateAssignmentBody,
+    CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, ReminderFrequency,
 };
 use assinafy::{Auth, Error};
 use common::{Request, mock, validation_client};
@@ -317,6 +317,22 @@ async fn new_routes_reject_unsafe_ids_wrong_credentials_and_invalid_options_befo
             client
                 .assignments()
                 .schedule(id, &body(), &options(), 1_800_000_000_i64)
+                .await,
+            Err(Error::Config(_))
+        ));
+    }
+    // Creation accepts a collect body whose fields name the signers; scheduling requires signers.
+    let collect = CreateAssignmentBody::from_signers(AssignmentMethod::Collect, []).entries(vec![
+        AssignmentEntry::new("page", vec![AssignmentField::new("signer-id", "field-id")]),
+    ]);
+    // The scheduled-send route answers 400 to the legacy `signer_ids` alias.
+    let legacy = CreateAssignmentBody::from_signers(AssignmentMethod::Virtual, [])
+        .legacy_signer_ids(["signer-id"]);
+    for body in [&collect, &legacy] {
+        assert!(matches!(
+            client
+                .assignments()
+                .schedule("doc", body, &options(), 1_800_000_000_i64)
                 .await,
             Err(Error::Config(_))
         ));

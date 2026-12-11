@@ -32,7 +32,7 @@ pub struct VerifyCodeBody {
     pub code: String,
     /// Legacy body copy of the signer access code. Never sent: the access code
     /// travels only as [`crate::Auth::AccessCode`] in the query string.
-    #[serde(rename = "signer-access-code", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "signer-access-code", default, skip_serializing)]
     pub signer_access_code: Option<String>,
 }
 
@@ -205,6 +205,7 @@ impl DeclineMultipleDocumentsBody {
 
 /// Builder for `GET /signers/{signer_id}/documents`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListSignerDocumentsRequest<'a> {
     http: &'a HttpClient,
     signer_id: String,
@@ -318,12 +319,7 @@ impl<'a> ListSignerDocumentsRequest<'a> {
         if let Some(v) = self.envelope_id {
             q.push(("envelope_id", v));
         }
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.status {
             q.push(("status", v));
         }
@@ -336,9 +332,7 @@ impl<'a> ListSignerDocumentsRequest<'a> {
         if let Some(v) = self.sort {
             q.push(("sort", v));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_paged(req).await
     }
 }
@@ -539,6 +533,40 @@ impl<'a> SignerSelfApi<'a> {
         self.http.send_no_content(req).await
     }
 
+    /// Save the language of the signing page and the signer's messages
+    /// (`pt-BR` or `en`; regional variants such as `en-US` are saved as their
+    /// language). It is kept for the signer's later requests in the workspace
+    /// and works before verification. Returns the saved language.
+    ///
+    /// `PUT /signers/language`.
+    ///
+    /// # Request payload
+    ///
+    /// [`crate::Auth::AccessCode`] supplies the `signer-access-code` query
+    /// parameter.
+    ///
+    /// ```json
+    /// {"language": "en"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status": 200, "message": "", "data": {"language": "en"}}
+    /// ```
+    pub async fn set_language(&self, language: impl Into<String>) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Saved {
+            language: String,
+        }
+        let req = self
+            .http
+            .request_signer(Method::PUT, "signers/language")?
+            .json(&serde_json::json!({ "language": language.into() }));
+        let saved: Saved = self.http.send_envelope(req).await?;
+        Ok(saved.language)
+    }
+
     /// Verify the signer's identity using a one-time code.
     ///
     /// `POST /verify`.
@@ -606,6 +634,7 @@ impl<'a> SignerSelfApi<'a> {
             whatsapp_phone_number: signer.whatsapp_phone_number,
             government_id: signer.government_id,
             has_accepted_terms: signer.has_accepted_terms,
+            language: signer.language,
         })
     }
 
@@ -667,11 +696,7 @@ impl<'a> SignerSelfApi<'a> {
     ///       "resource": "assignment", "id": "103033c9d2cec233bf65eea04999",
     ///       "document_id": "103acccd24234c07858ffddf6d84", "created_at": "2026-07-19T14:57:00Z",
     ///       "method": "virtual", "expires_at": null, "message": null,
-    ///       "signers": [ { "id": "102d25a4a1b2c3d4e5f60718293a4b5c", "full_name": "Maria Silva",
-    ///         "verification_method": "Email", "notification_methods": ["Email"],
-    ///         "completed": false } ],
-    ///       "copy_receivers": [], "items": [],
-    ///       "summary": { "signer_count": 1, "completed_count": 0, "signers": [] }
+    ///       "items": []
     ///     },
     ///     "pages": [
     ///       { "id": "103acccd5c73af8009c3644af591", "number": 1, "height": 1651, "width": 1275 }
@@ -748,8 +773,15 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// # Response payload
     ///
+    /// The assignment as the signer reads it: no `signing_urls`, only the
+    /// signer's own `items`, and the other parties' contact details and ID
+    /// numbers null. The published schema has no fixed properties, so the SDK
+    /// preserves it as [`serde_json::Value`].
+    ///
     /// ```json
-    /// { "status": 200, "message": "", "data": {} }
+    /// { "status": 200, "message": "", "data": {
+    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "virtual",
+    ///   "items": [ { "id": "68d7f3e1c2a4b5d6e7f80912", "completed": true } ] } }
     /// ```
     pub async fn sign<D: AsRef<str>, A: AsRef<str>, I>(
         &self,

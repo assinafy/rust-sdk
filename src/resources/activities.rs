@@ -9,8 +9,9 @@ use crate::pagination::Page;
 
 /// Builder for `GET /documents/{documentId}/activities`.
 ///
-/// Supports pagination and sorting by activity identifier.
+/// Supports pagination and sorting by activity identifier or event name.
 #[derive(Debug, Clone)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListActivitiesRequest<'a> {
     http: &'a HttpClient,
     document_id: String,
@@ -32,7 +33,8 @@ impl<'a> ListActivitiesRequest<'a> {
         self
     }
 
-    /// Sort by `-id` (newest first, the default) or `id`.
+    /// Sort by `-id` (newest first, the default) or `id`; `event` or `-event`
+    /// orders by event name.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -86,18 +88,11 @@ impl<'a> ListActivitiesRequest<'a> {
             .path(&["documents", self.document_id.as_str(), "activities"])?;
         let mut req = self.http.request(Method::GET, &path)?;
         let mut q: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.sort {
             q.push(("sort", v));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_paged(req).await
     }
 }

@@ -35,6 +35,10 @@ pub struct UserProfile {
     /// If non-null, the date the user requested account deletion.
     #[serde(default)]
     pub to_be_deleted_at: Option<String>,
+    /// Language chosen for messages, e-mails and push alerts (`pt-BR` or
+    /// `en`). `None` until chosen.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// Account membership listed alongside the user profile.
@@ -119,31 +123,31 @@ pub struct SelfUser {
 #[non_exhaustive]
 pub struct NotificationPreferences {
     /// Every signer has signed and the document is certified.
-    #[serde(rename = "DocumentCompleted")]
+    #[serde(rename = "DocumentCompleted", default = "default_true")]
     pub document_completed: bool,
     /// A signer declined to sign.
-    #[serde(rename = "SignerDeclined")]
+    #[serde(rename = "SignerDeclined", default = "default_true")]
     pub signer_declined: bool,
     /// The document was cancelled.
-    #[serde(rename = "DocumentCancelled")]
+    #[serde(rename = "DocumentCancelled", default = "default_true")]
     pub document_cancelled: bool,
     /// The signature deadline is approaching.
-    #[serde(rename = "DocumentAboutToExpire")]
+    #[serde(rename = "DocumentAboutToExpire", default = "default_true")]
     pub document_about_to_expire: bool,
     /// The signature deadline passed.
-    #[serde(rename = "DocumentExpired")]
+    #[serde(rename = "DocumentExpired", default = "default_true")]
     pub document_expired: bool,
     /// The signature deadline was extended.
-    #[serde(rename = "DocumentExpirationReset")]
+    #[serde(rename = "DocumentExpirationReset", default = "default_true")]
     pub document_expiration_reset: bool,
     /// An uploaded document could not be processed.
-    #[serde(rename = "DocumentProcessingFailed")]
+    #[serde(rename = "DocumentProcessingFailed", default = "default_true")]
     pub document_processing_failed: bool,
     /// A template could not be processed.
-    #[serde(rename = "TemplateProcessingFailed")]
+    #[serde(rename = "TemplateProcessingFailed", default = "default_true")]
     pub template_processing_failed: bool,
     /// A WhatsApp notification to a signer could not be delivered.
-    #[serde(rename = "SignerWhatsappFailed")]
+    #[serde(rename = "SignerWhatsappFailed", default = "default_true")]
     pub signer_whatsapp_failed: bool,
     /// A tracked contract entered its notice period.
     #[serde(rename = "ContractRenewalNotice", default = "default_true")]

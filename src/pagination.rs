@@ -96,6 +96,16 @@ impl PaginationMeta {
     }
 }
 
+/// Append the shared `page` / `per-page` list query fields that are set.
+pub(crate) fn push_paging(
+    query: &mut Vec<(&'static str, String)>,
+    page: Option<u32>,
+    per_page: Option<u32>,
+) {
+    query.extend(page.map(|v| ("page", v.to_string())));
+    query.extend(per_page.map(|v| ("per-page", v.to_string())));
+}
+
 /// Parses a numeric response header, ignoring absent or malformed values.
 pub(crate) fn header_number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
     headers

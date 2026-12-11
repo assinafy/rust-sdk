@@ -396,25 +396,30 @@ fn apply_signer_capacities(
     Ok(())
 }
 
+fn has_signers(body: &CreateAssignmentBody) -> bool {
+    body.signers.as_ref().is_some_and(|s| !s.is_empty()) || !body.signer_ids.is_empty()
+}
+
 fn validate_create_assignment(body: &CreateAssignmentBody) -> Result<()> {
-    if let Some(signers) = &body.signers {
-        if signers.is_empty() {
-            return Err(Error::Config(
-                "assignment creation requires at least one signer".into(),
-            ));
-        }
-        if signers.iter().any(|signer| signer.id.is_empty()) {
-            return Err(Error::Config(
-                "every assignment signer must have an id".into(),
-            ));
-        }
-    } else if body.signer_ids.is_empty() {
+    if body
+        .signers
+        .iter()
+        .flatten()
+        .any(|signer| signer.id.is_empty())
+    {
+        return Err(Error::Config(
+            "every assignment signer must have an id".into(),
+        ));
+    }
+    // A collect assignment may leave signers out: they come from its placed fields.
+    let collect_entries = body.method == AssignmentMethod::Collect
+        && body.entries.iter().any(|entry| !entry.fields.is_empty());
+    if !has_signers(body) && !collect_entries {
         return Err(Error::Config(
             "assignment creation requires at least one signer".into(),
         ));
     }
-    validate_digital_certificate_method(body)?;
-    Ok(())
+    validate_digital_certificate_method(body)
 }
 
 fn validate_digital_certificate_method(body: &CreateAssignmentBody) -> Result<()> {
@@ -539,6 +544,7 @@ impl<'a> From<&'a EstimateAssignmentCostBody> for EstimateAssignmentPayload<'a> 
 
 /// Builder for `GET /assignments`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListAssignmentsRequest<'a> {
     http: &'a HttpClient,
     account_id: Option<String>,
@@ -610,16 +616,9 @@ impl<'a> ListAssignmentsRequest<'a> {
         if let Some(v) = self.sort {
             query.push(("sort", v));
         }
-        if let Some(v) = self.page {
-            query.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            query.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
         let mut req = self.http.request(Method::GET, "assignments")?;
-        if !query.is_empty() {
-            req = req.query(&query);
-        }
+        req = req.query(&query);
         self.http.send_paged(req).await
     }
 }
@@ -1026,7 +1025,8 @@ impl<'a> AssignmentsApi<'a> {
     /// }
     /// ```
     ///
-    /// Buttons carry only their `text`; the API strips button URLs.
+    /// Button URLs, when returned, carry signer credentials: never log them
+    /// (their `Debug` output is redacted).
     pub async fn whatsapp_notifications<D: AsRef<str>, A: AsRef<str>>(
         &self,
         document_id: D,
@@ -1066,6 +1066,12 @@ impl<'a> AssignmentsApi<'a> {
         options: &AssignmentCreateOptions,
         send_at: impl Into<super::ScheduledSendTime>,
     ) -> Result<ScheduledSend> {
+        // The scheduled-send route requires `signers`; it refuses legacy `signer_ids`.
+        if body.signers.as_ref().is_none_or(Vec::is_empty) {
+            return Err(Error::Config(
+                "a scheduled assignment requires at least one signer in `signers`".into(),
+            ));
+        }
         let mut payload = assignment_payload(body, options)?;
         payload["send_at"] = serde_json::to_value(send_at.into())?;
         let path = self
@@ -1115,7 +1121,7 @@ impl<'a> AssignmentsApi<'a> {
     /// {
     ///   "status": 200, "message": "",
     ///   "data": {
-    ///     "id": "verification-id", "status": "InReview", "provider": "AssinafyVerify",
+    ///     "id": "verification-id", "status": "InReview",
     ///     "verification_method": "IdDocumentFaceMatchBasic",
     ///     "reason_codes": [{ "code": "NAME_MISMATCH", "description": "Name differs" }],
     ///     "evidence_available": true,
@@ -1206,7 +1212,7 @@ impl<'a> AssignmentsApi<'a> {
     /// {
     ///   "status": 200, "message": "",
     ///   "data": {
-    ///     "id": "verification-id", "status": "Approved", "provider": "AssinafyVerify",
+    ///     "id": "verification-id", "status": "Approved",
     ///     "verification_method": "IdDocumentFaceMatchBasic",
     ///     "reason_codes": [{ "code": "NAME_MISMATCH", "description": "Name differs" }],
     ///     "evidence_available": true,
@@ -1254,11 +1260,15 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Response payload
     ///
-    /// The API defines the result as an object without fixed properties, so
-    /// the SDK preserves it as [`serde_json::Value`].
+    /// The assignment as the signer reads it: no `signing_urls`, only the
+    /// signer's own `items`, and the other parties' contact details and ID
+    /// numbers null. The published schema has no fixed properties, so the SDK
+    /// preserves it as [`serde_json::Value`].
     ///
     /// ```json
-    /// { "status": 200, "message": "", "data": {} }
+    /// { "status": 200, "message": "", "data": {
+    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "virtual",
+    ///   "items": [ { "id": "68d7f3e1c2a4b5d6e7f80912", "completed": true } ] } }
     /// ```
     pub async fn sign<D: AsRef<str>, A: AsRef<str>, I>(
         &self,
@@ -1393,6 +1403,18 @@ mod tests {
         let legacy = CreateAssignmentBody::from_signers(AssignmentMethod::Virtual, [])
             .legacy_signer_ids(["signer-id"]);
         assert!(validate_create_assignment(&legacy).is_ok());
+
+        let collect = CreateAssignmentBody::from_signers(AssignmentMethod::Collect, []);
+        assert!(validate_create_assignment(&collect).is_err());
+        let empty = collect
+            .clone()
+            .entries(vec![AssignmentEntry::new("page", vec![])]);
+        assert!(validate_create_assignment(&empty).is_err());
+        let placed = collect.entries(vec![AssignmentEntry::new(
+            "page",
+            vec![AssignmentField::new("signer-id", "field-id")],
+        )]);
+        assert!(validate_create_assignment(&placed).is_ok());
     }
 
     #[test]

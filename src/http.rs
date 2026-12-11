@@ -209,8 +209,21 @@ impl HttpClient {
         method: Method,
         url: Url,
     ) -> Result<RequestBuilder> {
-        crate::config::validate_https_url(&url)?;
+        self.validate_target(&url)?;
         Ok(self.unauthenticated(self.single_send_transport()?, method, url))
+    }
+
+    /// Validate a URL outside the configured routes. Loopback HTTP is only
+    /// acceptable when the client itself talks to loopback HTTP: an HTTPS
+    /// client never downgrades.
+    fn validate_target(&self, url: &Url) -> Result<()> {
+        crate::config::validate_https_url(url)?;
+        if url.scheme() == "http" && self.base.scheme() == "https" {
+            return Err(Error::Config(
+                "an HTTPS client must not follow a URL to plain HTTP".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
@@ -349,7 +362,7 @@ impl HttpClient {
             // safe transport and must not contain embedded credentials.
             let mut destination = target.clone();
             destination.set_query(None);
-            crate::config::validate_https_url(&destination)?;
+            self.validate_target(&destination)?;
             // A caller's transport may add default credentials or cookies.
             // A different origin must use a clean SDK-owned transport.
             let transport =
@@ -856,6 +869,37 @@ mod tests {
             );
             assert!(request.url().query().is_none());
         }
+    }
+
+    #[test]
+    fn https_clients_never_follow_loopback_http_targets() {
+        let client = |base: &str| {
+            HttpClient::new(
+                reqwest::Client::new(),
+                BaseUrl::custom(base).unwrap(),
+                Auth::None,
+                "assinafy-test".into(),
+                Duration::ZERO,
+                Duration::ZERO,
+                false,
+            )
+        };
+        let loopback = Url::parse("http://127.0.0.1:9/artifact").unwrap();
+        let https = client("https://api.example.invalid/v1");
+        assert!(matches!(
+            https.validate_target(&loopback),
+            Err(Error::Config(_))
+        ));
+        assert!(
+            https
+                .validate_target(&Url::parse("https://cdn.example.invalid/a").unwrap())
+                .is_ok()
+        );
+        assert!(
+            client("http://127.0.0.1:8/v1")
+                .validate_target(&loopback)
+                .is_ok()
+        );
     }
 
     #[test]

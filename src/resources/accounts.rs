@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::http::{FilePart, HttpClient, IMAGE_TYPES};
-use crate::models::{Account, AccountTheme, DocumentStatsRow};
+use crate::models::{Account, AccountAddress, AccountIdentity, AccountTheme, DocumentStatsRow};
 
 pub use crate::models::NotificationSenderType;
 
@@ -435,12 +435,6 @@ impl<'a> AccountApi<'a> {
     /// `GET /accounts/{account_id}/logo`. Returns an [`Error::Api`] with status
     /// `404` when no logo has been uploaded.
     ///
-    /// # Response
-    ///
-    /// The response is the raw logo image (`image/png` or `image/jpeg`), not a
-    /// JSON envelope. The returned tuple contains the bytes and the response
-    /// `Content-Type` header.
-    ///
     /// # Request payload
     ///
     /// No request body. Resource identifiers are supplied in the route.
@@ -647,12 +641,159 @@ impl AccountApi<'_> {
     /// No body or query parameters; the account identifier is supplied in the route.
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"plan":"Pro","documents_renewal_date":"2026-12-01","balances":{"documents":{"balance":100,"limit":100,"spent":0},"credits":{"balance":12.5,"limit":null,"spent":0.5}}}}
+    /// {"status":200,"message":"","data":{"plan":"Pro","type":"plan","documents_renewal_date":"2026-12-01","balances":{"documents":{"balance":100,"limit":100,"spent":0},"credits":{"balance":12.5,"limit":null,"spent":0.5}},"features":[{"id":"10a3f2c4e5d6b7a8c9d0e1f2a3b8","code":"Teams","name":"Teams"}]}}
     /// ```
     pub async fn usage(&self) -> Result<crate::models::account::AccountUsage> {
         let path = self.http.path(&["accounts", &self.account_id, "usage"])?;
         let req = self.http.request(Method::GET, &path)?;
         self.http.send_envelope(req).await
+    }
+
+    /// Read the workspace identity: the person or company behind it. Every
+    /// field is `None` before one is saved. Owner only; OAuth applications
+    /// receive `403` whatever their scopes.
+    ///
+    /// `GET /accounts/{account_id}/customer`.
+    ///
+    /// # Request payload
+    ///
+    /// No request body or query parameters.
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status": 200, "message": "", "data": {
+    ///   "id": "10a3f2c4e5d6b7a8c9d0e1f2a3b9", "taxpayer_id": "12345678909", "name": "Maria Silva",
+    ///   "phone_number": "+5511999999999", "email": "user@example.invalid",
+    ///   "municipal_inscription": null, "state_inscription": null, "company": null,
+    ///   "address": {"line1": "Rua Exemplo", "line2": null, "house_number": "100",
+    ///               "neighborhood": "Centro", "city": "São Paulo", "state": "SP", "postal_code": "01000-000"},
+    ///   "created_at": "2026-12-01T12:00:00Z", "updated_at": "2026-12-01T12:00:00Z"
+    /// }}
+    /// ```
+    pub async fn identity(&self) -> Result<AccountIdentity> {
+        let path = self
+            .http
+            .path(&["accounts", &self.account_id, "customer"])?;
+        let req = self.http.request(Method::GET, &path)?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Save the workspace identity. The first call must send `name`,
+    /// `taxpayer_id`, `phone_number`, `email` and an address with `line1`,
+    /// `house_number`, `neighborhood` and `postal_code`; later calls send only
+    /// what changes. Owner only; OAuth applications receive `403`.
+    ///
+    /// `PUT /accounts/{account_id}/customer`.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// {"name": "Maria Silva", "taxpayer_id": "12345678909", "phone_number": "+5511999999999",
+    ///  "email": "user@example.invalid",
+    ///  "address": {"line1": "Rua Exemplo", "house_number": "100", "neighborhood": "Centro", "postal_code": "01000-000"}}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// The saved identity, shaped as in [`AccountApi::identity`].
+    ///
+    /// ```json
+    /// {"status": 200, "message": "", "data": {
+    ///   "id": "10a3f2c4e5d6b7a8c9d0e1f2a3b9", "taxpayer_id": "12345678909", "name": "Maria Silva",
+    ///   "phone_number": "+5511999999999", "email": "user@example.invalid",
+    ///   "municipal_inscription": null, "state_inscription": null, "company": null,
+    ///   "address": {"line1": "Rua Exemplo", "line2": null, "house_number": "100",
+    ///               "neighborhood": "Centro", "city": null, "state": null, "postal_code": "01000-000"},
+    ///   "created_at": "2026-12-01T12:00:00Z", "updated_at": "2026-12-01T12:00:00Z"
+    /// }}
+    /// ```
+    pub async fn update_identity(
+        &self,
+        body: &UpdateAccountIdentityBody,
+    ) -> Result<AccountIdentity> {
+        let path = self
+            .http
+            .path(&["accounts", &self.account_id, "customer"])?;
+        let req = self.http.request(Method::PUT, &path)?.json(body);
+        self.http.send_envelope(req).await
+    }
+}
+
+/// Partial body for `PUT /accounts/{account_id}/customer`; unset fields are
+/// not sent.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UpdateAccountIdentityBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taxpayer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    municipal_inscription: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_inscription: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    company: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    address: Option<AccountAddress>,
+}
+
+impl UpdateAccountIdentityBody {
+    /// Start an empty partial update.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Full name of the person, or trading name of the company.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// CPF (11 digits) or CNPJ (14 characters, may be alphanumeric).
+    pub fn taxpayer_id(mut self, taxpayer_id: impl Into<String>) -> Self {
+        self.taxpayer_id = Some(taxpayer_id.into());
+        self
+    }
+
+    /// Contact phone number.
+    pub fn phone_number(mut self, phone_number: impl Into<String>) -> Self {
+        self.phone_number = Some(phone_number.into());
+        self
+    }
+
+    /// Contact e-mail address.
+    pub fn email(mut self, email: impl Into<String>) -> Self {
+        self.email = Some(email.into());
+        self
+    }
+
+    /// Municipal registration.
+    pub fn municipal_inscription(mut self, value: impl Into<String>) -> Self {
+        self.municipal_inscription = Some(value.into());
+        self
+    }
+
+    /// State registration.
+    pub fn state_inscription(mut self, value: impl Into<String>) -> Self {
+        self.state_inscription = Some(value.into());
+        self
+    }
+
+    /// Legal name of the company.
+    pub fn company(mut self, company: impl Into<String>) -> Self {
+        self.company = Some(company.into());
+        self
+    }
+
+    /// Postal address; only its set fields are sent.
+    pub fn address(mut self, address: AccountAddress) -> Self {
+        self.address = Some(address);
+        self
     }
 }
 

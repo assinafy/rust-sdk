@@ -18,6 +18,9 @@ pub struct DocumentEnvelope {
     pub id: String,
     /// Name used in invitations.
     pub name: String,
+    /// Team shared by its documents; `None` when the whole workspace sees them.
+    #[serde(default)]
+    pub team_id: Option<String>,
     /// Optional invitation message.
     #[serde(default)]
     pub message: Option<String>,
@@ -27,6 +30,8 @@ pub struct DocumentEnvelope {
     #[serde(default)]
     pub counts: Option<HashMap<String, u32>>,
     /// One invitation entry per signer; embedded signers have no public link.
+    /// Left out (empty) for a read-only member.
+    #[serde(default)]
     pub signing_urls: Vec<SigningUrl>,
     /// Creation time in ISO 8601 format.
     pub created_at: String,

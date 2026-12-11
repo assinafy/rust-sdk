@@ -202,6 +202,7 @@ impl WebhookEndpointBody {
 
 /// Builder for `GET /accounts/{account_id}/webhooks`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListWebhookDispatchesRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -229,13 +230,13 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         self
     }
 
-    /// Free-text search.
+    /// Free-text search. Outside the published contract; sent only when set.
     pub fn search<S: Into<String>>(mut self, search: S) -> Self {
         self.search = Some(search.into());
         self
     }
 
-    /// Sort expression.
+    /// Sort expression. Outside the published contract; sent only when set.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -281,7 +282,7 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "-created_at", "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e", "event": "document_ready", "delivered": true, "from": 1790812800, "to": 1793491200}
+    /// {"page": 1, "per-page": 20, "endpoint_id": "65f1c2a9b3e4d5f60718293a4b5c6d7e", "event": "document_ready", "delivered": true, "from": 1790812800, "to": 1793491200}
     /// ```
     ///
     /// # Response payload
@@ -320,12 +321,7 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         let path = self.http.path(&["accounts", self.account_id, "webhooks"])?;
         let mut req = self.http.request(Method::GET, &path)?;
         let mut q: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.search {
             q.push(("search", v));
         }
@@ -347,9 +343,7 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         if let Some(v) = self.to {
             q.push(("to", v.to_string()));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_paged(req).await
     }
 }
@@ -700,8 +694,8 @@ impl<'a> WebhooksApi<'a> {
     ///     "name": "ERP",
     ///     "url": "https://hooks.example.invalid/assinafy",
     ///     "email": "user@example.invalid",
-    ///     "events": ["document_ready", "signer_signed_document"],
-    ///     "is_active": true,
+    ///     "events": ["document_ready"],
+    ///     "is_active": false,
     ///     "is_held": false,
     ///     "held_since": null,
     ///     "signing_enabled": true,

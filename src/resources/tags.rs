@@ -9,11 +9,6 @@ use crate::models::Tag;
 use crate::pagination::Page;
 
 #[derive(Deserialize)]
-struct DeleteTagResult {
-    deleted: bool,
-}
-
-#[derive(Deserialize)]
 struct DetachTagResult {
     detached: bool,
 }
@@ -117,6 +112,7 @@ impl UpdateTagBody {
 /// Search is part of the published contract. Pagination and sorting are
 /// compatibility controls outside it that the API may ignore.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListTagsRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -161,8 +157,11 @@ impl<'a> ListTagsRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "name"}
+    /// {"search": "contract"}
     /// ```
+    ///
+    /// `page`, `per-page` and `sort` are sent only when set; they are outside
+    /// the published contract and the API may ignore them.
     ///
     /// # Response payload
     ///
@@ -185,21 +184,14 @@ impl<'a> ListTagsRequest<'a> {
         let path = self.http.path(&["accounts", self.account_id, "tags"])?;
         let mut req = self.http.request(Method::GET, &path)?;
         let mut q: Vec<(&str, String)> = Vec::new();
-        if let Some(v) = self.page {
-            q.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            q.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.search {
             q.push(("search", v));
         }
         if let Some(v) = self.sort {
             q.push(("sort", v));
         }
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
+        req = req.query(&q);
         self.http.send_paged(req).await
     }
 }
@@ -374,7 +366,7 @@ impl<'a> TagsApi<'a> {
         if force {
             req = req.query(&[("force", true)]);
         }
-        let result: DeleteTagResult = self.http.send_envelope(req).await?;
+        let result: super::Deleted = self.http.send_envelope(req).await?;
         Ok(result.deleted)
     }
 

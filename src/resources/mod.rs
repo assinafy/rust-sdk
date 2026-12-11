@@ -70,14 +70,15 @@ mod scheduled_sends;
 mod signer_self;
 mod signers;
 mod tags;
+mod teams;
 mod templates;
 mod users;
 mod webhooks;
 
 pub use accounts::{
     AccountApi, AccountsApi, CreateAccountBody, DocumentStatsQuery, NotificationSenderType,
-    UpdateAccountBody, UpdateNotificationPolicyBody, UpdateNotificationPolicyEvents,
-    UploadLogoRequest,
+    UpdateAccountBody, UpdateAccountIdentityBody, UpdateNotificationPolicyBody,
+    UpdateNotificationPolicyEvents, UploadLogoRequest,
 };
 pub use activities::{ActivitiesApi, ListActivitiesRequest};
 pub use assignments::{
@@ -113,6 +114,7 @@ pub use signer_self::{
 };
 pub use signers::{CreateSignerBody, ListSignersRequest, SignersApi, UpdateSignerBody};
 pub use tags::{CreateTagBody, ListTagsRequest, TagsApi, UpdateTagBody};
+pub use teams::{MemberCredentialsBody, TeamBody, TeamsApi};
 pub use templates::{
     CreateDocumentFromTemplateBody, CreateTemplateRequest, EditorField, EstimateTemplateCostBody,
     ListTemplatesRequest, TemplateDocumentOptions, TemplateDocumentSigner, TemplateRoleBinding,
@@ -123,6 +125,23 @@ pub use webhooks::{
     ListWebhookDispatchesRequest, RegisterWebhookBody, WEBHOOK_TIMESTAMP_TOLERANCE,
     WebhookEndpointBody, WebhooksApi, verify_webhook_signature,
 };
+
+/// `{"deleted": bool}` data returned by delete routes.
+#[derive(serde::Deserialize)]
+struct Deleted {
+    deleted: bool,
+}
+
+/// Destination of a team move: `None` is "no team". An empty id is refused,
+/// because the API would read it as "no team" and widen who sees the contents.
+fn team_destination(team_id: Option<&str>) -> crate::Result<Option<&str>> {
+    match team_id {
+        Some("") => Err(crate::Error::Config(
+            "team id must not be empty; pass None to file under no team".into(),
+        )),
+        other => Ok(other),
+    }
+}
 
 // Preserve explicit null separately from a missing partial-update field.
 fn deserialize_nullable<'de, D, T>(

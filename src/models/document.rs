@@ -23,6 +23,9 @@ pub struct Document {
     /// If created from a template, the template identifier.
     #[serde(default)]
     pub template_id: Option<String>,
+    /// Team the document is filed under; `None` when the whole workspace sees it.
+    #[serde(default)]
+    pub team_id: Option<String>,
     /// Display name.
     pub name: String,
     /// Current status. Unknown server-side values are preserved via
@@ -97,6 +100,7 @@ impl fmt::Debug for Document {
             .field("id", &self.id)
             .field("account_id", &self.account_id)
             .field("template_id", &self.template_id)
+            .field("team_id", &self.team_id)
             .field("name", &self.name)
             .field("status", &self.status)
             .field("artifacts", &"**redacted**")
@@ -137,9 +141,8 @@ pub struct DocumentEnvelopeRef {
 pub struct CertifiedCopyAvailability {
     /// Whether requesting a copy is currently allowed.
     pub available: bool,
-    /// Delivery channel: `Email`, `Whatsapp` or `None`. The literal `"None"`
-    /// (no channel available) decodes as
-    /// `Some(NotificationMethod::Other("None"))`, not as an absent value.
+    /// Delivery channel: `Email` or `Whatsapp`; JSON `null` (decoded as `None`)
+    /// when there is none.
     #[serde(default)]
     pub notification_method: Option<super::NotificationMethod>,
     /// Remaining WhatsApp re-sends; absent for email delivery.
@@ -200,6 +203,9 @@ pub struct DeclinedBy {
     /// Whether the signer has accepted the platform terms.
     #[serde(default)]
     pub has_accepted_terms: bool,
+    /// Language the signer chose for the signing page and e-mails, if any.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// Well-known artifact names. Custom names are accepted via

@@ -359,7 +359,9 @@ fn public_send_token_body_matches_the_live_contract() {
 
 #[test]
 fn verify_code_body_uses_documented_field_names() {
-    let body = serde_json::to_value(VerifyCodeBody::new("123456")).unwrap();
+    let mut body = VerifyCodeBody::new("123456");
+    body.signer_access_code = Some("sentinel-code".into());
+    let body = serde_json::to_value(body).unwrap();
     assert_eq!(body, serde_json::json!({ "verification-code": "123456" }));
 }
 

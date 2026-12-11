@@ -1,5 +1,6 @@
 mod common;
 
+use assinafy::models::SubscriptionType;
 use assinafy::resources::DeclineMultipleDocumentsBody;
 use assinafy::resources::UpdatePushPreferencesBody;
 use assinafy::resources::{UpdateNotificationPolicyBody, UpdateNotificationPolicyEvents};
@@ -351,7 +352,7 @@ async fn expired_link_redirect_html_is_not_a_pdf_and_never_gains_credentials() {
 #[tokio::test]
 async fn account_usage_preserves_unlimited_and_fractional_balances() {
     let (client, server) = mock(
-        json!({"plan":null,"documents_renewal_date":null,"balances":{"documents":{"balance":null,"limit":null,"spent":123},"credits":{"balance":0.5,"limit":10,"spent":9.5}}}),
+        json!({"plan":null,"type":"custom_contract","features":[{"id":"feature_1","code":"Envelopes","name":"Envelopes"}],"documents_renewal_date":null,"balances":{"documents":{"balance":null,"limit":null,"spent":123},"credits":{"balance":0.5,"limit":10,"spent":9.5}}}),
     );
     let usage = client
         .with_auth(Auth::Bearer("workspace-token".into()))
@@ -360,6 +361,8 @@ async fn account_usage_preserves_unlimited_and_fractional_balances() {
         .await
         .unwrap();
     assert!(usage.plan.is_none());
+    assert_eq!(usage.kind, Some(SubscriptionType::CustomContract));
+    assert_eq!(usage.features[0].code, "Envelopes");
     assert!(usage.balances.documents.balance.is_none());
     assert_eq!(usage.balances.credits.balance, Some(0.5));
     assert_eq!(usage.balances.credits.spent, 9.5);

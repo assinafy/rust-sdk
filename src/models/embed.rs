@@ -15,6 +15,7 @@ pub struct EmbedOrigin {
     /// Exact scheme, host and optional non-default port.
     pub origin: String,
     /// Creation time in ISO 8601 format.
+    #[serde(default)]
     pub created_at: String,
 }
 
@@ -25,6 +26,7 @@ pub struct EmbedSession {
     /// Secret URL to load unchanged in an iframe on an allowed origin.
     pub url: String,
     /// Expiry time in ISO 8601 format.
+    #[serde(default)]
     pub expires_at: String,
 }
 
@@ -50,6 +52,7 @@ pub struct EmbedSessionExchange {
     /// Verification method for this signer.
     pub verification_method: VerificationMethod,
     /// Origins allowed to host the iframe.
+    #[serde(default)]
     pub embed_origins: Vec<String>,
 }
 

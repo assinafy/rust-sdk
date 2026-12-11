@@ -74,9 +74,10 @@ impl CreateSignerBody {
 /// Body for `PUT /accounts/{account_id}/signers/{signer_id}`. Any omitted
 /// field is left unchanged server-side.
 ///
-/// `full_name` can always be updated but not cleared. The API clears `email`,
-/// `whatsapp_phone_number` and `government_id` on `""` or `null`; this body
-/// omits `None` fields, so set an empty string to clear one.
+/// `full_name` can always be updated but not cleared. This body omits `None`
+/// fields, so send an empty string to clear `email`, `whatsapp_phone_number`
+/// or `government_id`: the API stores a cleared WhatsApp number as `null`,
+/// while a cleared `email` or `government_id` keeps the empty string.
 ///
 /// `email` and `whatsapp_phone_number` cannot be changed or cleared while the
 /// signer has *verified* that channel on an in-flight (not yet certificated)
@@ -146,6 +147,7 @@ impl UpdateSignerBody {
 
 /// Builder for `GET /accounts/{account_id}/signers`.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListSignersRequest<'a> {
     http: &'a HttpClient,
     account_id: &'a str,
@@ -174,8 +176,8 @@ impl<'a> ListSignersRequest<'a> {
         self
     }
 
-    /// Sort expression. Prefix with `-` for descending order
-    /// (e.g. `"-created_at"`).
+    /// Sort expression. Outside the published contract; sent only when set,
+    /// and the API may ignore it.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -191,7 +193,7 @@ impl<'a> ListSignersRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "Maria", "sort": "-created_at"}
+    /// {"page": 1, "per-page": 20, "search": "Maria"}
     /// ```
     ///
     /// # Response payload
@@ -216,21 +218,14 @@ impl<'a> ListSignersRequest<'a> {
         let path = self.http.path(&["accounts", self.account_id, "signers"])?;
         let mut req = self.http.request(Method::GET, &path)?;
         let mut query: Vec<(&str, String)> = Vec::with_capacity(4);
-        if let Some(p) = self.page {
-            query.push(("page", p.to_string()));
-        }
-        if let Some(p) = self.per_page {
-            query.push(("per-page", p.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
         if let Some(s) = self.search {
             query.push(("search", s));
         }
         if let Some(s) = self.sort {
             query.push(("sort", s));
         }
-        if !query.is_empty() {
-            req = req.query(&query);
-        }
+        req = req.query(&query);
         self.http.send_paged(req).await
     }
 }

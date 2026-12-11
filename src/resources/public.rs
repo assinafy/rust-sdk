@@ -171,11 +171,14 @@ impl<'a> PublicApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Email a signer access token to a signer of the document.
+    /// Re-send the existing signature request to a signer by e-mail; nothing is
+    /// renewed, and `200` means accepted, not delivered.
     ///
     /// `PUT /public/documents/{document_id}/send-token`. Requires no
-    /// authentication. The recipient must be the email address of a signer on
-    /// the document; an unknown document answers `404`. Use
+    /// authentication. The document must be pending signature and it must be
+    /// the signer's turn (`400` otherwise); an unknown document or a recipient
+    /// who is not one of its signers answers `404`; a repeat within two minutes
+    /// answers `429` with `Retry-After`. Use
     /// [`send_token_with_result`](Self::send_token_with_result) to read the
     /// response `data`.
     ///

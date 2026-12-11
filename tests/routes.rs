@@ -1,0 +1,493 @@
+mod common;
+
+use assinafy::models::{
+    ArtifactName, DocumentContractDetails, PublicDocument, SignDocumentItem, SignerType,
+};
+use assinafy::resources::{
+    CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, ListDocumentsRequest,
+    SignMultipleDocumentsBody, UpdateEnvelopeBody, UpdateFieldBody, ValidateFieldEntry,
+    VerifyCodeBody,
+};
+use assinafy::{Auth, Client, Error};
+use common::{Request, mock, mock_response, validation_client};
+use serde_json::{Value, json};
+
+fn api_key(client: &Client) -> Client {
+    client.with_auth(Auth::ApiKey("sentinel-key".into()))
+}
+
+fn signer(client: &Client) -> Client {
+    client.with_auth(Auth::AccessCode("sentinel-code".into()))
+}
+
+fn query(request: &Request, name: &str) -> Vec<String> {
+    request
+        .url
+        .query_pairs()
+        .filter(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+        .collect()
+}
+
+/// Workspace route: the API key travels in its header and no signer code is sent.
+fn check(request: &Request, method: &str, path: &str) {
+    assert_eq!(request.method, method);
+    assert_eq!(request.url.path(), path);
+    assert_eq!(request.headers["x-api-key"], "sentinel-key");
+    assert!(query(request, "signer-access-code").is_empty());
+}
+
+/// Signer route: only the access code is sent, as a query parameter.
+fn check_signer(request: &Request, method: &str, path: &str) {
+    assert_eq!(request.method, method);
+    assert_eq!(request.url.path(), path);
+    assert_eq!(query(request, "signer-access-code"), ["sentinel-code"]);
+    assert!(!request.headers.contains_key("x-api-key"));
+    assert!(!request.headers.contains_key("authorization"));
+}
+
+fn document() -> Value {
+    json!({"id":"document","name":"Contract.pdf","status":"pending_signature","is_closed":false})
+}
+
+#[tokio::test]
+async fn tag_deletion_sends_force_only_when_requested() {
+    let (client, server) = mock(json!({"deleted":true}));
+    assert!(
+        api_key(&client)
+            .tags("acc")
+            .delete_with_force("tag", true)
+            .await
+            .unwrap()
+    );
+    let request = server.join().unwrap();
+    check(&request, "DELETE", "/v1/accounts/acc/tags/tag");
+    assert_eq!(query(&request, "force"), ["true"]);
+    assert_eq!(request.body, Value::Null);
+
+    let (client, server) = mock(json!({"deleted":true}));
+    assert!(api_key(&client).tags("acc").delete("tag").await.unwrap());
+    let request = server.join().unwrap();
+    check(&request, "DELETE", "/v1/accounts/acc/tags/tag");
+    assert_eq!(request.url.query(), None);
+}
+
+#[tokio::test]
+async fn document_tags_append_with_post_replace_with_put_and_detach() {
+    let tag = json!([{"id":"a","name":"Contracts"}]);
+    let path = "/v1/accounts/acc/documents/document/tags";
+
+    let (client, server) = mock(tag.clone());
+    let tags = api_key(&client)
+        .tags("acc")
+        .add_to_document("document", ["a", "b"])
+        .await
+        .unwrap();
+    assert_eq!(tags[0].id, "a");
+    let request = server.join().unwrap();
+    check(&request, "POST", path);
+    assert_eq!(request.body, json!({"tags":["a","b"]}));
+
+    let (client, server) = mock(tag);
+    api_key(&client)
+        .tags("acc")
+        .set_on_document("document", ["a"])
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "PUT", path);
+    assert_eq!(request.body, json!({"tags":["a"]}));
+
+    let (client, server) = mock(json!({"detached":true}));
+    assert!(
+        api_key(&client)
+            .tags("acc")
+            .remove_from_document("document", "a")
+            .await
+            .unwrap()
+    );
+    let request = server.join().unwrap();
+    check(&request, "DELETE", &format!("{path}/a"));
+    assert_eq!(request.body, Value::Null);
+}
+
+#[tokio::test]
+async fn tag_list_sends_search() {
+    let (client, server) = mock(json!([{"id":"a","name":"Contracts"}]));
+    let page = api_key(&client)
+        .tags("acc")
+        .list()
+        .search("contract")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.data[0].name, "Contracts");
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/accounts/acc/tags");
+    assert_eq!(request.url.query(), Some("search=contract"));
+}
+
+#[tokio::test]
+async fn field_validation_sends_a_bare_array_and_clear_regex_sends_null() {
+    let (client, server) = mock(json!([{"field_id":"cpf","type":"cpf","success":true}]));
+    let results = api_key(&client)
+        .fields("acc")
+        .validate_multiple([
+            ValidateFieldEntry::new("cpf", "000.000.000-00"),
+            ValidateFieldEntry::new("age", 30),
+        ])
+        .await
+        .unwrap();
+    assert!(results[0].success);
+    let request = server.join().unwrap();
+    check(
+        &request,
+        "POST",
+        "/v1/accounts/acc/fields/validate-multiple",
+    );
+    assert_eq!(
+        request.body,
+        json!([{"field_id":"cpf","value":"000.000.000-00"},{"field_id":"age","value":30}])
+    );
+
+    assert_eq!(
+        serde_json::to_value(UpdateFieldBody::new().clear_regex()).unwrap(),
+        json!({"regex":null})
+    );
+    assert_eq!(
+        serde_json::to_value(UpdateFieldBody::new().name("Full name")).unwrap(),
+        json!({"name":"Full name"})
+    );
+}
+
+#[tokio::test]
+async fn thumbnail_artifact_uses_the_thumbnail_route_and_tags_share_one_query_value() {
+    let (client, server) = mock_response("image/png", b"png-bytes".to_vec());
+    let (bytes, content_type) = api_key(&client)
+        .documents()
+        .download_artifact("document", ArtifactName::Thumbnail)
+        .await
+        .unwrap();
+    assert_eq!(
+        (&bytes[..], content_type.as_str()),
+        (&b"png-bytes"[..], "image/png")
+    );
+    check(
+        &server.join().unwrap(),
+        "GET",
+        "/v1/documents/document/thumbnail",
+    );
+
+    let (client, server) = mock(json!([]));
+    api_key(&client)
+        .documents()
+        .list("acc", ListDocumentsRequest::default().tags(["a", "b"]))
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/accounts/acc/documents");
+    assert_eq!(query(&request, "tags"), ["a,b"]);
+}
+
+#[test]
+fn public_document_decodes_integer_and_text_page_counts() {
+    let decode = |page_count: Value| {
+        serde_json::from_value::<PublicDocument>(
+            json!({"id":"document","name":"Contract.pdf","page_count":page_count}),
+        )
+    };
+    assert_eq!(decode(json!(3)).unwrap().page_count.as_deref(), Some("3"));
+    assert_eq!(decode(json!("1")).unwrap().page_count.as_deref(), Some("1"));
+    assert_eq!(decode(Value::Null).unwrap().page_count, None);
+    assert!(decode(json!(true)).is_err());
+}
+
+#[tokio::test]
+async fn account_deletion_sends_force_body_only_when_forcing() {
+    let (client, server) = mock(json!([]));
+    api_key(&client)
+        .account("acc")
+        .delete_forcing()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "DELETE", "/v1/accounts/acc");
+    assert_eq!(request.body, json!({"force":true}));
+
+    let (client, server) = mock(json!([]));
+    api_key(&client).account("acc").delete().await.unwrap();
+    let request = server.join().unwrap();
+    check(&request, "DELETE", "/v1/accounts/acc");
+    assert_eq!(request.body, Value::Null);
+}
+
+#[tokio::test]
+async fn webhook_dispatch_list_uses_the_wire_query_names() {
+    let (client, server) = mock(json!([]));
+    api_key(&client)
+        .webhooks("acc")
+        .list_dispatches()
+        .per_page(50)
+        .endpoint_id("endpoint")
+        .delivered(false)
+        .from_timestamp(1_790_812_800)
+        .to_timestamp(1_793_491_200)
+        .send()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/accounts/acc/webhooks");
+    assert_eq!(
+        request.url.query(),
+        Some("per-page=50&endpoint_id=endpoint&delivered=false&from=1790812800&to=1793491200")
+    );
+}
+
+#[tokio::test]
+async fn assignment_sign_is_a_signer_route_with_an_array_body() {
+    let item = || SignDocumentItem::new("item", "field", "page", "Signed");
+    let (client, server) = mock(json!({}));
+    signer(&client)
+        .assignments()
+        .sign("document", "assignment", [item()])
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(
+        &request,
+        "POST",
+        "/v1/documents/document/assignments/assignment",
+    );
+    assert_eq!(
+        request.body,
+        json!([{"itemId":"item","fieldId":"field","pageId":"page","value":"Signed"}])
+    );
+
+    let refused = api_key(&validation_client())
+        .assignments()
+        .sign("document", "assignment", [item()])
+        .await;
+    assert!(matches!(refused, Err(Error::Config(_))));
+}
+
+#[tokio::test]
+async fn signer_self_routes_send_only_the_access_code() {
+    let (client, server) = mock(json!([]));
+    signer(&client)
+        .signer_self()
+        .sign_multiple(&SignMultipleDocumentsBody::new(["a", "b"]))
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(&request, "PUT", "/v1/signers/documents/sign-multiple");
+    assert_eq!(request.body, json!({"document_ids":["a","b"]}));
+
+    let (client, server) = mock(json!([]));
+    signer(&client)
+        .signer_self()
+        .verify(&VerifyCodeBody::new("123456"))
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(&request, "POST", "/v1/verify");
+    assert_eq!(request.body, json!({"verification-code":"123456"}));
+
+    let (client, server) = mock(json!([]));
+    signer(&client)
+        .signer_self()
+        .upload_signature_with_reuse(
+            SignerType::Initial,
+            "image/png",
+            &b"png-bytes"[..],
+            Some(true),
+        )
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(&request, "POST", "/v1/signature");
+    assert_eq!(query(&request, "type"), ["initial"]);
+    assert_eq!(query(&request, "reuse"), ["true"]);
+    assert_eq!(request.headers["content-type"], "image/png");
+    assert_eq!(request.body, json!("png-bytes"));
+
+    let (client, server) = mock_response("image/png", b"png-bytes".to_vec());
+    let (bytes, content_type) = signer(&client)
+        .signer_self()
+        .download_signature(SignerType::Signature)
+        .await
+        .unwrap();
+    assert_eq!(
+        (&bytes[..], content_type.as_str()),
+        (&b"png-bytes"[..], "image/png")
+    );
+    check_signer(&server.join().unwrap(), "GET", "/v1/signature/signature");
+
+    let (client, server) = mock(document());
+    let current = signer(&client)
+        .signer_self()
+        .current_document("signer")
+        .await
+        .unwrap();
+    assert_eq!(current.id, "document");
+    check_signer(
+        &server.join().unwrap(),
+        "GET",
+        "/v1/signers/signer/document",
+    );
+}
+
+#[tokio::test]
+async fn signer_self_routes_refuse_an_api_key_locally() {
+    let client = api_key(&validation_client());
+    let api = client.signer_self();
+    let results = [
+        api.sign_multiple(&SignMultipleDocumentsBody::new(["a"]))
+            .await
+            .err(),
+        api.verify(&VerifyCodeBody::new("123456")).await.err(),
+        api.upload_signature_with_reuse(SignerType::Signature, "image/png", &b"x"[..], None)
+            .await
+            .err(),
+        api.download_signature(SignerType::Signature).await.err(),
+        api.current_document("signer").await.err(),
+    ];
+    for error in results {
+        assert!(matches!(error, Some(Error::Config(_))), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn public_document_sends_no_credential() {
+    for client_with in [api_key, signer] {
+        let (client, server) = mock(json!({"id":"document","name":"Contract.pdf","page_count":2}));
+        let found = client_with(&client)
+            .public()
+            .document("document")
+            .await
+            .unwrap();
+        assert_eq!(found.page_count.as_deref(), Some("2"));
+        let request = server.join().unwrap();
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.url.path(), "/v1/public/documents/document");
+        assert_eq!(request.url.query(), None);
+        assert!(!request.headers.contains_key("x-api-key"));
+        assert!(!request.headers.contains_key("authorization"));
+    }
+}
+
+fn envelope(name: &str, signers: usize, documents: usize) -> CreateEnvelopeBody {
+    let ids: Vec<String> = (0..signers).map(|i| format!("signer-{i}")).collect();
+    CreateEnvelopeBody::new(
+        name,
+        ids.iter().map(EnvelopeSignerConfig::new).collect(),
+        (0..documents)
+            .map(|i| EnvelopeDocumentBody::new(format!("document-{i}"), ids.clone()))
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn envelope_limits_and_names_are_validated_before_any_request() {
+    let client = api_key(&validation_client());
+    let api = client.envelopes("acc");
+    for body in [
+        envelope("Contract", 1, 21),
+        envelope("Contract", 21, 1),
+        envelope("", 1, 1),
+        envelope(&"n".repeat(256), 1, 1),
+        envelope("Contract <1>", 1, 1),
+    ] {
+        let result = api.create(body).send().await;
+        assert!(matches!(result, Err(Error::Validation(_))), "{result:?}");
+    }
+
+    for body in [
+        UpdateEnvelopeBody::default().document_ids(Vec::<String>::new()),
+        UpdateEnvelopeBody::default().document_ids(["a", "a"]),
+        UpdateEnvelopeBody::default().name("Contract <1>"),
+    ] {
+        let result = api.update("envelope", &body).await;
+        assert!(matches!(result, Err(Error::Validation(_))), "{result:?}");
+    }
+
+    let result = api.list().status("draft").send().await;
+    assert!(matches!(result, Err(Error::Validation(_))), "{result:?}");
+}
+
+#[tokio::test]
+async fn envelope_at_the_limits_is_sent() {
+    // The boundary that the rejections above sit just past: 20 of each, 255 characters.
+    let (client, server) = mock(
+        json!({"id":"envelope","name":"Contract","message":null,"documents":[],"counts":null,"created_at":"2026-12-01T12:00:00Z"}),
+    );
+    let created = api_key(&client)
+        .envelopes("acc")
+        .create(envelope(&"n".repeat(255), 20, 20))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.id, "envelope");
+    let request = server.join().unwrap();
+    check(&request, "POST", "/v1/accounts/acc/envelopes");
+    assert_eq!(request.body["documents"].as_array().unwrap().len(), 20);
+}
+
+#[tokio::test]
+async fn an_https_client_refuses_plain_http_discovery_before_sending() {
+    let client = Client::from_api_key("sentinel-key").unwrap();
+    let result = client
+        .oauth()
+        .authorization_server_metadata("http://127.0.0.1:9")
+        .await;
+    assert!(matches!(result, Err(Error::Config(_))), "{result:?}");
+}
+
+#[test]
+fn contract_details_fall_back_to_shape_without_a_resource() {
+    let decode = |value: Value| serde_json::from_value::<DocumentContractDetails>(value).unwrap();
+
+    // Carries the contract's keys too, so the amendment branch must win.
+    let amendment = decode(json!({
+        "document_id":"amendment","parent_document_id":"document","relation_type":"renewal",
+        "status":"pending","document_status":"pending_signature"
+    }));
+    let DocumentContractDetails::Amendment(amendment) = amendment else {
+        panic!("expected an amendment, got {amendment:?}");
+    };
+    assert_eq!(amendment.parent_document_id, "document");
+
+    let contract = decode(json!({"document_id":"document","status":"active"}));
+    let DocumentContractDetails::Contract(contract) = contract else {
+        panic!("expected a contract, got {contract:?}");
+    };
+    assert_eq!(contract.document_id, "document");
+
+    let unknown = decode(json!({"document_id":"document"}));
+    assert!(matches!(unknown, DocumentContractDetails::Unknown(_)));
+}
+
+#[test]
+fn client_error_and_request_futures_are_send() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    fn assert_send<T: Send>(_: &T) {}
+    assert_send_sync::<Client>();
+    assert_send_sync::<Error>();
+
+    let client = validation_client();
+    let signers = client.signers("acc");
+    assert_send(&signers.list().send());
+    let documents = client.documents();
+    assert_send(&documents.download_thumbnail("d"));
+    assert_send(&documents.list("acc", ListDocumentsRequest::default()));
+    let oauth = client.oauth();
+    assert_send(&oauth.protected_resource_metadata());
+    let public = client.public();
+    assert_send(&public.download_certified_copy("token"));
+    let signer_self = client.signer_self();
+    assert_send(&signer_self.upload_signature_with_reuse(
+        SignerType::Signature,
+        "image/png",
+        &b"x"[..],
+        None,
+    ));
+}

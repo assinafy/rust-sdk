@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.11"
+assinafy = "3.14"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -42,7 +42,7 @@ async fn main() -> assinafy::Result<()> {
 }
 ```
 
-Crie um único `Client` clonável e use seus recursos: `accounts_api`, `account`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public` e `oauth`. As chamadas retornam `assinafy::Result<T>` e extraem o `data` do envelope `{status,message,data}`; metadados e tokens OAuth são planos.
+Crie um único `Client` clonável e use seus recursos: `accounts_api`, `account`, `users`, `signers`, `signer_self`, `documents`, `envelopes`, `scheduled_sends`, `embedded_signing`, `assignments`, `contracts`, `teams`, `tags`, `fields`, `templates`, `webhooks`, `activities`, `public` e `oauth`. As chamadas retornam `assinafy::Result<T>` e extraem o `data` do envelope `{status,message,data}`; metadados e tokens OAuth são planos.
 
 ## Autenticação e ambientes
 
@@ -123,6 +123,12 @@ Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(acc
 Use `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
 
 Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` para lembretes automáticos por email na criação ou no agendamento de assignments. Na criação de envelope, use `.create(body).reminder(frequency).send()`; estimativas e agendamentos de envelopes usam os métodos `*_with_reminder`. Lembretes automáticos exigem plano pago, valem apenas para signatários notificados por email, saem em dias úteis e param após cinco por signatário. O signatário pode chamar `signer_self().stop_reminders()` com seu código de acesso; avisos manuais e de prazo continuam.
+
+## Equipes, identidade da conta e idioma
+
+Em planos com Equipes, `teams(account)` lista, cria (`TeamBody::new(nome)`, visibilidade `team` ou `sender`), altera e exclui equipes, adiciona ou remove membros e move tudo o que uma equipe guarda com `move_contents(team, destino)`; `None` envia `null` e deixa o conteúdo visível a toda a conta. `delete` responde `409` enquanto a equipe guarda documentos; `delete_moving_contents` move antes de excluir. Arquive um documento novo com `UploadDocumentRequest::team_id` ou `TemplateDocumentOptions::team_id`, e mova documentos ou envelopes existentes com `documents().move_to_team` e `envelopes(account).move_to_team`. Proprietários consultam e ajustam o alcance da chave de API e das concessões OAuth de cada membro com `member_credentials` e `set_member_credentials`; aplicativos OAuth usam `teams:read`/`teams:write` e nunca alteram credenciais. Sem o recurso no plano, a API responde `403 PlanRestricted`.
+
+O proprietário lê e salva a identidade da conta (CPF/CNPJ, nome, endereço e contato) com `account(id).identity()` e `update_identity(...)`; o primeiro envio exige nome, documento, telefone, email e endereço. O signatário escolhe o idioma da página e dos emails com `signer_self().set_language("en")`.
 
 ## Queries, erros e compatibilidade
 

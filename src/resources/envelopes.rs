@@ -766,6 +766,36 @@ impl<'a> EnvelopesApi<'a> {
         self.http.send_envelope(req).await
     }
 
+    /// File an envelope and its documents under a team, or under none (`None`
+    /// sends JSON `null`, owners only). An owner moves any envelope; its sender
+    /// moves it into a team they belong to when every document it has held is
+    /// theirs (`403` otherwise).
+    ///
+    /// `PUT /accounts/{accountId}/envelopes/{envelopeId}/team`.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// {"team_id": null}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contracts","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"contract.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/document_1?code=example-redacted-code","embedded":false}],"created_at":"2026-12-01T12:00:00Z"}}
+    /// ```
+    pub async fn move_to_team(
+        &self,
+        envelope_id: &str,
+        team_id: Option<&str>,
+    ) -> Result<DocumentEnvelope> {
+        let req = self
+            .http
+            .request_workspace(Method::PUT, &self.path(&[envelope_id, "team"])?)?
+            .json(&serde_json::json!({ "team_id": super::team_destination(team_id)? }));
+        self.http.send_envelope(req).await
+    }
+
     /// Remind a signer: `PUT /accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/resend`.
     ///
     /// Sends one envelope reminder; paid notification channels are charged.
@@ -842,6 +872,7 @@ impl<'a> EnvelopesApi<'a> {
 
 /// Creation request with an optional workspace-scoped idempotency key.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct CreateEnvelopeRequest<'a> {
     http: &'a HttpClient,
     account_id: String,
@@ -900,6 +931,7 @@ impl CreateEnvelopeRequest<'_> {
 
 /// Envelope list filters and pagination.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListEnvelopesRequest<'a> {
     http: &'a HttpClient,
     account_id: String,
@@ -940,7 +972,7 @@ impl ListEnvelopesRequest<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"thumbnail":"https://api.example.invalid/v1/documents/document_1/download/thumbnail"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}]}
+    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"thumbnail":"https://api.example.invalid/v1/documents/document_1/thumbnail"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"team_id":null,"created_at":"2026-11-04T12:00:00Z"}]}
     /// ```
     pub async fn send(self) -> Result<Page<DocumentEnvelope>> {
         if self
@@ -960,12 +992,7 @@ impl ListEnvelopesRequest<'_> {
         if let Some(v) = self.status {
             query.push(("status", v));
         }
-        if let Some(v) = self.page {
-            query.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            query.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
         let req = self
             .http
             .request_workspace(Method::GET, &path)?
@@ -976,6 +1003,7 @@ impl ListEnvelopesRequest<'_> {
 
 /// Envelope activity ordering and pagination.
 #[derive(Debug)]
+#[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListEnvelopeActivitiesRequest<'a> {
     http: &'a HttpClient,
     account_id: String,
@@ -986,7 +1014,8 @@ pub struct ListEnvelopeActivitiesRequest<'a> {
 }
 
 impl ListEnvelopeActivitiesRequest<'_> {
-    /// Use `-id` (newest first) or `id` (oldest first).
+    /// Use `-id` (newest first) or `id` (oldest first); `event` or `-event`
+    /// orders by event name.
     pub fn sort(mut self, sort: impl Into<String>) -> Self {
         self.sort = Some(sort.into());
         self
@@ -1025,12 +1054,7 @@ impl ListEnvelopeActivitiesRequest<'_> {
         if let Some(v) = self.sort {
             query.push(("sort", v));
         }
-        if let Some(v) = self.page {
-            query.push(("page", v.to_string()));
-        }
-        if let Some(v) = self.per_page {
-            query.push(("per-page", v.to_string()));
-        }
+        crate::pagination::push_paging(&mut query, self.page, self.per_page);
         let req = self
             .http
             .request_workspace(Method::GET, &path)?
