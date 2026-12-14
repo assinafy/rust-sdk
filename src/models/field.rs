@@ -2,6 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How a choice field appears on the signing page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ChoiceDisplay {
+    /// A dropdown, the default.
+    Menu,
+    /// One button per option.
+    Radio,
+    /// A display style introduced by the server.
+    #[serde(untagged)]
+    Other(String),
+}
+
 /// A workspace-scoped field definition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -16,6 +30,12 @@ pub struct FieldDefinition {
     /// Field type, such as `text`, `email`, `signature`, or `initial`.
     #[serde(rename = "type")]
     pub kind: String,
+    /// Exact values a signer may select on a new assignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    /// Current presentation of a choice field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<ChoiceDisplay>,
     /// Optional validation regular expression, stored as a delimited regex
     /// literal (e.g. `"/^[A-Z]{3}$/"`).
     #[serde(default)]

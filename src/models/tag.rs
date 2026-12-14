@@ -19,6 +19,18 @@ pub struct Tag {
     /// no color is set.
     #[serde(default)]
     pub color: Option<String>,
+    /// Whether a document or template uses the tag, including template defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_use: Option<bool>,
+    /// Number of documents carrying the tag, when expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents_count: Option<u64>,
+    /// Number of templates carrying the tag, when expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub templates_count: Option<u64>,
+    /// Number of templates applying the tag to new documents, when expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_for_templates_count: Option<u64>,
     /// ISO-8601 creation timestamp.
     #[serde(default)]
     pub created_at: Option<String>,

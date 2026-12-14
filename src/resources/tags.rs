@@ -114,8 +114,7 @@ impl UpdateTagBody {
 #[derive(Debug)]
 #[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListTagsRequest<'a> {
-    http: &'a HttpClient,
-    account_id: &'a str,
+    api: &'a TagsApi<'a>,
     page: Option<u32>,
     per_page: Option<u32>,
     search: Option<String>,
@@ -157,7 +156,7 @@ impl<'a> ListTagsRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"search": "contract"}
+    /// {"search":"contract","expand":"in_use,documents_count,templates_count,default_for_templates_count"}
     /// ```
     ///
     /// `page`, `per-page` and `sort` are sent only when set; they are outside
@@ -174,6 +173,10 @@ impl<'a> ListTagsRequest<'a> {
     ///       "id": "103aa221874346e6b3de41688526",
     ///       "name": "Contracts",
     ///       "color": null,
+    ///       "in_use": true,
+    ///       "documents_count": 3,
+    ///       "templates_count": 1,
+    ///       "default_for_templates_count": 0,
     ///       "created_at": "2026-07-18T19:03:45Z",
     ///       "updated_at": "2026-07-18T19:03:45Z"
     ///     }
@@ -181,8 +184,11 @@ impl<'a> ListTagsRequest<'a> {
     /// }
     /// ```
     pub async fn send(self) -> Result<Page<Tag>> {
-        let path = self.http.path(&["accounts", self.account_id, "tags"])?;
-        let mut req = self.http.request(Method::GET, &path)?;
+        let path = self
+            .api
+            .http
+            .path(&["accounts", &self.api.account_id, "tags"])?;
+        let mut req = self.api.request(Method::GET, &path)?;
         let mut q: Vec<(&str, String)> = Vec::new();
         crate::pagination::push_paging(&mut q, self.page, self.per_page);
         if let Some(v) = self.search {
@@ -192,7 +198,7 @@ impl<'a> ListTagsRequest<'a> {
             q.push(("sort", v));
         }
         req = req.query(&q);
-        self.http.send_paged(req).await
+        self.api.http.send_paged(req).await
     }
 }
 
@@ -201,11 +207,30 @@ impl<'a> ListTagsRequest<'a> {
 pub struct TagsApi<'a> {
     http: &'a HttpClient,
     account_id: String,
+    expand: Option<String>,
 }
 
 impl<'a> TagsApi<'a> {
     pub(crate) fn new(http: &'a HttpClient, account_id: String) -> Self {
-        Self { http, account_id }
+        Self {
+            http,
+            account_id,
+            expand: None,
+        }
+    }
+
+    /// Request comma-separated usage fields on routes returning tags:
+    /// `in_use`, `documents_count`, `templates_count`, `default_for_templates_count`.
+    /// The first two require visibility into every team or the API returns 403.
+    #[must_use]
+    pub fn expand(mut self, fields: impl Into<String>) -> Self {
+        self.expand = Some(fields.into());
+        self
+    }
+
+    fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let req = self.http.request(method, path)?;
+        Ok(req.query(&[("expand", &self.expand)]))
     }
 
     /// List tags in the account.
@@ -223,8 +248,7 @@ impl<'a> TagsApi<'a> {
     /// See [`ListTagsRequest::send`] for the JSON response example.
     pub fn list(&self) -> ListTagsRequest<'_> {
         ListTagsRequest {
-            http: self.http,
-            account_id: &self.account_id,
+            api: self,
             page: None,
             per_page: None,
             search: None,
@@ -265,7 +289,7 @@ impl<'a> TagsApi<'a> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "tags"])?;
-        let req = self.http.request(Method::POST, &path)?.json(body);
+        let req = self.request(Method::POST, &path)?.json(body);
         self.http.send_envelope(req).await
     }
 
@@ -304,7 +328,7 @@ impl<'a> TagsApi<'a> {
             "tags",
             tag_id.as_ref(),
         ])?;
-        let req = self.http.request(Method::PUT, &path)?.json(body);
+        let req = self.request(Method::PUT, &path)?.json(body);
         self.http.send_envelope(req).await
     }
 
@@ -403,7 +427,7 @@ impl<'a> TagsApi<'a> {
             document_id.as_ref(),
             "tags",
         ])?;
-        let req = self.http.request(Method::GET, &path)?;
+        let req = self.request(Method::GET, &path)?;
         self.http.send_envelope(req).await
     }
 
@@ -521,7 +545,6 @@ impl<'a> TagsApi<'a> {
             "tags",
         ])?;
         let req = self
-            .http
             .request(method, &path)?
             .json(&serde_json::json!({ "tags": tags }));
         self.http.send_envelope(req).await

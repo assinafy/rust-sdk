@@ -26,6 +26,9 @@ pub struct UserProfile {
     /// Whether the user has accepted the terms of use.
     #[serde(default)]
     pub has_accepted_terms: bool,
+    /// Whether the profile reports multi-factor authentication enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_mfa_enabled: Option<bool>,
     /// Whether the user has a password set (as opposed to social login only).
     #[serde(default)]
     pub is_password_set: bool,
@@ -45,10 +48,26 @@ pub struct UserProfile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct UserAccount {
+    /// Resource discriminator, when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     /// Account identifier.
     pub id: String,
     /// Account name.
     pub name: String,
+    /// Workspace primary color, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_color: Option<String>,
+    /// Workspace secondary color, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_color: Option<String>,
+    /// Sender shown on signature notifications.
+    #[serde(
+        default,
+        deserialize_with = "super::unknown_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub notification_sender_type: Option<super::NotificationSenderType>,
     /// Roles the authenticated user holds on this account (e.g. `["owner"]`).
     #[serde(default)]
     pub roles: Vec<String>,
@@ -63,14 +82,14 @@ pub struct UserAccount {
 impl From<UserAccount> for Account {
     fn from(ua: UserAccount) -> Self {
         Account {
-            resource: None,
+            resource: ua.resource,
             id: ua.id,
             name: ua.name,
             roles: ua.roles,
             is_delete_allowed: ua.is_delete_allowed,
-            primary_color: None,
-            secondary_color: None,
-            notification_sender_type: None,
+            primary_color: ua.primary_color,
+            secondary_color: ua.secondary_color,
+            notification_sender_type: ua.notification_sender_type,
             limits: None,
             signing_features: None,
             created_at: Some(ua.created_at),

@@ -178,18 +178,16 @@ async fn preferences_merge_only_supplied_fields_and_reject_empty_updates() {
 #[tokio::test]
 async fn account_capabilities_and_webhook_test_and_overlap_rotation_match_contract() {
     let (client, server) = mock(
-        json!({"id":"account","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"Embed":true}}),
+        json!({"id":"account","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"Embed":true,"Teams":true}}),
     );
-    assert!(
-        client
-            .account("account")
-            .get_with_signing_features()
-            .await
-            .unwrap()
-            .signing_features
-            .unwrap()
-            .embed
-    );
+    let features = client
+        .account("account")
+        .get_with_signing_features()
+        .await
+        .unwrap()
+        .signing_features
+        .unwrap();
+    assert!(features.embed && features.teams);
     let r = server.join().unwrap();
     assert_eq!(r.url.query(), Some("expand=signing_features"));
     let (client, server) =

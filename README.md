@@ -5,7 +5,7 @@
 [![Crate](https://img.shields.io/crates/v/assinafy.svg)](https://crates.io/crates/assinafy)
 [![Docs](https://docs.rs/assinafy/badge.svg)](https://docs.rs/assinafy)
 
-Cliente Rust assíncrono para todas as operações da [API Assinafy](https://api.assinafy.com.br/v1/docs), além das rotas de compatibilidade de templates. Cada método público documenta rota, requisição, resposta, autenticação e modelos tipados no [docs.rs](https://docs.rs/assinafy).
+Cliente Rust assíncrono para a [API Assinafy](https://api.assinafy.com.br/v1/docs). Integrações usam chave de API ou OAuth. Login interativo e gerenciamento de senhas ficam fora do SDK. Consulte as rotas, exemplos de requisição e resposta e modelos tipados no [docs.rs](https://docs.rs/assinafy).
 
 ## Instalação
 
@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.14"
+assinafy = "3.15"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -75,7 +75,7 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 3. Consulte `documents().get(...)` com prazo máximo até `metadata_ready`; persista IDs para retomar recursos existentes.
 4. Adicione tags por **nome**, posicione campos e chame `assignments().estimate_cost(...)`.
 5. Crie assignment `Virtual` ou `Collect`. Não repita criação de documento ou assignment após resposta incerta.
-6. Entregue cada URL privada. O signatário confirma o contato email/WhatsApp exigido com `confirm_data_only(...)`, registra a aceitação dos termos com `accept_terms_with_result()`, conclui a verificação, preenche seus itens e assina. `confirm_data(...)` também consulta o perfil depois.
+6. A API envia os convites. A URL de email abre uma página para pedir o reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do signatário, confirme os dados na assinatura virtual com `confirm_data_only(...)`, registre o aceite dos termos com `accept_terms_with_result()`, conclua a verificação exigida e assine. Para assinatura virtual use `sign(document_id, assignment_id, [])`.
 7. Aguarde webhook verificado ou polling limitado; baixe `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
 8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Use `delete_if_unassigned(...)` como proteção atômica contra assignments. Cancele documentos de envelope pelo envelope.
 
@@ -89,6 +89,14 @@ Pares permitidos de verificação/notificação:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` ou `Whatsapp` | Captura hospedada de documento/face com consentimento explícito. |
 
 Use exatamente um canal de notificação. Verificação/notificação ausente usa padrão ou é inferida pela API. `DigitalCertificate` é rejeitado localmente em `Collect`; papéis de certificado em templates não podem ter campos posicionados do signatário. Estime antes da criação porque planos e preços variam.
+
+### Campos para coleta
+
+Consulte os IDs em `fields(account).list().include_standard(true).send()`. Crie uma caixa de seleção com `CreateFieldBody::new("checkbox", nome)`. Para escolha única, passe `CreateFieldBody::new("choice", nome)` e `ChoiceFieldOptions::default().choices(["Mensal", "Anual"]).display(Some(ChoiceDisplay::Radio))` para `create_with_options`. Na atualização, omita a apresentação para mantê-la ou use `.display(None)` para voltar ao menu.
+
+Posicione campos com `AssignmentEntry` e `AssignmentField` em pixels da página a 150 DPI. Cada signatário precisa das imagens de assinatura e rubrica enviadas por `upload_signature`. Leia as opções oferecidas em cada item. Alterações nas opções da definição valem para envios futuros. Após validar os valores, chame `signer_self().sign_with_values(...)` com itens criados por `SignDocumentItem::with_value` e `SignValue::{Text, Checkbox, Number, Empty}`. Caixas obrigatórias exigem `true`. Omita os campos de somente leitura.
+
+Use `tags(account).expand("in_use,documents_count,templates_count,default_for_templates_count")` para consultar o uso de tags. Os dois primeiros campos exigem acesso a todas as equipes. Consulte `account(id).get_with_signing_features()` para saber se a conta oferece Equipes e quais métodos de assinatura estão disponíveis.
 
 ### Conclusão biométrica e por certificado
 
@@ -118,7 +126,7 @@ Proprietários configuram `account(id).update_notification_policy(...)`; usuári
 
 ## Envios agendados, qualificação e observadores
 
-Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(account).schedule(body, send_at)` para enviar entre uma hora e 90 dias depois. Expirações devem ocorrer pelo menos duas horas após o envio agendado. A criação guarda a requisição sem cobrar; a execução verifica permissões, preços e saldos atuais. Guarde o ID retornado, liste por `scheduled_sends(account)` e use `cancel(id)` ou `send_now(id)` enquanto pendente. Agendamento não aceita chave de idempotência; nunca repita criação incerta. Uma recusa de envio imediato mantém o agendamento pendente.
+Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(account).schedule(body, send_at)` para enviar entre uma hora e 90 dias depois. Novos agendamentos exigem plano pago ativo ou contrato. Expirações devem ocorrer pelo menos duas horas após o envio agendado. A criação guarda a requisição sem cobrar; a execução verifica permissões, preços e saldos atuais. Guarde o ID retornado, liste por `scheduled_sends(account)` e use `cancel(id)` ou `send_now(id)` enquanto pendente. Agendamento não aceita chave de idempotência; nunca repita criação incerta. Uma recusa de envio imediato mantém o agendamento pendente.
 
 Use `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
 

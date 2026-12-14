@@ -5,7 +5,7 @@
 [![Crate](https://img.shields.io/crates/v/assinafy.svg)](https://crates.io/crates/assinafy)
 [![Docs](https://docs.rs/assinafy/badge.svg)](https://docs.rs/assinafy)
 
-Async Rust client for every operation in the [Assinafy API](https://api.assinafy.com.br/v1/docs), plus supported template compatibility routes. Each public endpoint method documents its route, request, response, authentication, and typed models on [docs.rs](https://docs.rs/assinafy).
+Async Rust client for the [Assinafy API](https://api.assinafy.com.br/v1/docs). Integrations use API keys or OAuth. Interactive account login and password management are outside the SDK. See [docs.rs](https://docs.rs/assinafy) for routes, request and response examples, and typed models.
 
 ## Install
 
@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.14"
+assinafy = "3.15"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -75,7 +75,7 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 3. Poll `documents().get(...)` with a deadline until `metadata_ready`; persist IDs so retries resume existing resources.
 4. Add tags by **name**, place fields, and call `assignments().estimate_cost(...)`.
 5. Create a `Virtual` or `Collect` assignment. Do not repeat document or assignment creation after an uncertain response.
-6. Deliver each private signing URL. The signer confirms the required email/WhatsApp contact with `confirm_data_only(...)`, records terms acceptance with `accept_terms_with_result()`, completes verification, fills their own items, and signs. `confirm_data(...)` also fetches the profile afterward.
+6. The API sends invitations. An email URL opens a resend page. WhatsApp-only and embedded signers have no link in the response. With the signer’s access code, confirm virtual signer data with `confirm_data_only(...)`, record terms acceptance with `accept_terms_with_result()`, complete the required verification, and sign. For virtual signing use `sign(document_id, assignment_id, [])`.
 7. Await a verified webhook or bounded polling; then download `ArtifactName::Certificated`, `Pades`, `CertificatePage`, or `Bundle`.
 8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Use `delete_if_unassigned(...)` for an atomic no-assignment guard. Cancel an envelope's document through the envelope.
 
@@ -89,6 +89,14 @@ Allowed verification/notification pairs:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` or `Whatsapp` | Hosted document/face capture with explicit consent. |
 
 Use exactly one notification channel. Missing verification/notification defaults or is inferred by the API. `DigitalCertificate` is rejected locally on `Collect`; template certificate roles cannot have placed signer fields. Estimate costs before creation because plan gates and pricing vary.
+
+### Collect fields
+
+Use `fields(account).list().include_standard(true).send()` to find field IDs. Create a checkbox with `CreateFieldBody::new("checkbox", name)`. For a choice, pass `CreateFieldBody::new("choice", name)` and `ChoiceFieldOptions::default().choices(["Monthly", "Annual"]).display(Some(ChoiceDisplay::Radio))` to `create_with_options`. On update, omit display to keep it or use `.display(None)` to restore the menu.
+
+Place fields with `AssignmentEntry` and `AssignmentField` in 150-DPI page pixels. Each signer needs both signature and initials images via `upload_signature`. Read the offered choices from each assignment item. Changes to a field definition affect future assignments. After validation, call `signer_self().sign_with_values(...)` with items built by `SignDocumentItem::with_value` and `SignValue::{Text, Checkbox, Number, Empty}`. Required checkboxes must be true. Omit read-only fields.
+
+Use `tags(account).expand("in_use,documents_count,templates_count,default_for_templates_count")` to request usage with tag results. The first two fields require visibility into every team. Check `account(id).get_with_signing_features()` for Teams and signing capabilities.
 
 ### Biometric and certificate completion
 
@@ -118,7 +126,7 @@ Owners can set `account(id).update_notification_policy(...)`; users independentl
 
 ## Scheduled sends, signer capacities, and watchers
 
-Use `assignments().schedule(document, body, options, send_at)` or `envelopes(account).schedule(body, send_at)` to defer sending by one hour to 90 days. Expirations must be at least two hours after the scheduled time. Creation stores the request without charging; execution checks current permissions, prices and balances. Keep the returned ID, list through `scheduled_sends(account)`, and use `cancel(id)` or `send_now(id)` while pending. Scheduling has no idempotency key; never repeat an uncertain creation. A send-now refusal leaves it pending.
+Use `assignments().schedule(document, body, options, send_at)` or `envelopes(account).schedule(body, send_at)` to defer sending by one hour to 90 days. New schedules require an active paid plan or contract. Expirations must be at least two hours after the scheduled time. Creation stores the request without charging; execution checks current permissions, prices and balances. Keep the returned ID, list through `scheduled_sends(account)`, and use `cancel(id)` or `send_now(id)` while pending. Scheduling has no idempotency key; never repeat an uncertain creation. A send-now refusal leaves it pending.
 
 Set `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` for certificate-page capacities, use the same options with `estimate_cost_with_options`, and read stored capacities with `documents().signer_capacities(document)`. `set_watchers(document, ids)` replaces up to ten email contacts; an empty list clears them. Watchers receive outcome emails without attachments and require workspace credentials other than OAuth. `notification_history(document)` includes delivery/open timestamps; `envelopes(account).estimate_resend_cost(envelope, signer)` prices a reminder without sending it.
 

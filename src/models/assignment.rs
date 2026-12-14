@@ -355,6 +355,15 @@ pub struct AssignmentItemField {
     /// Field type, such as `signature` or `virtual`.
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
+    /// Options captured when the assignment was sent. Use these for signing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    /// Current presentation of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<super::ChoiceDisplay>,
+    /// Whether a value is mandatory. A required checkbox must be checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_required: Option<bool>,
 }
 
 /// A single item within an assignment (signature placeholder, field, etc.).
@@ -385,7 +394,8 @@ pub struct AssignmentItem {
     pub completed: bool,
 }
 
-/// Pre-built direct signing URL for one of the assignment signers.
+/// Invitation information for a signer whose turn has arrived. An email
+/// invitation URL opens a resend page. It does not grant document access.
 #[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SigningUrl {
@@ -528,9 +538,23 @@ pub type ResendCostBreakdownItem = crate::models::cost::CostBreakdownItem;
 /// lists the fields a reminder estimate carries.
 pub type ResendCostEstimate = crate::models::cost::CostEstimate;
 
+/// Value of a collect item for [`AssignmentsApi::sign_with_values`](crate::resources::AssignmentsApi::sign_with_values).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SignValue {
+    /// Text or an exact option from [`AssignmentItemField::choices`].
+    Text(String),
+    /// A numeric field, including zero.
+    Number(serde_json::Number),
+    /// A checkbox. Required checkboxes must be true.
+    Checkbox(bool),
+    /// Leave an optional field empty (JSON null).
+    Empty,
+}
+
 /// One filled field submitted by the signer-facing sign endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SignDocumentItem {
+pub struct SignDocumentItem<V = String> {
     /// Assignment item identifier.
     #[serde(rename = "itemId")]
     pub item_id: String,
@@ -541,7 +565,7 @@ pub struct SignDocumentItem {
     #[serde(rename = "pageId")]
     pub page_id: String,
     /// Value supplied by the signer.
-    pub value: String,
+    pub value: V,
 }
 
 impl SignDocumentItem {
@@ -553,11 +577,23 @@ impl SignDocumentItem {
         P: Into<String>,
         V: Into<String>,
     {
+        Self::with_value(item_id, field_id, page_id, value.into())
+    }
+}
+
+impl<V> SignDocumentItem<V> {
+    /// Build an item with a typed [`SignValue`] for a mixed list of fields.
+    pub fn with_value(
+        item_id: impl Into<String>,
+        field_id: impl Into<String>,
+        page_id: impl Into<String>,
+        value: V,
+    ) -> Self {
         Self {
             item_id: item_id.into(),
             field_id: field_id.into(),
             page_id: page_id.into(),
-            value: value.into(),
+            value,
         }
     }
 }

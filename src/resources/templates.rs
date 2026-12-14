@@ -889,19 +889,7 @@ impl<'a> TemplatesApi<'a> {
         if let Some(team_id) = &options.team_id {
             payload["team_id"] = serde_json::json!(team_id);
         }
-        for id in &options.embedded_role_ids {
-            let signer = payload["signers"]
-                .as_array_mut()
-                .and_then(|signers| {
-                    signers
-                        .iter_mut()
-                        .find(|signer| signer["role_id"].as_str() == Some(id))
-                })
-                .ok_or_else(|| {
-                    Error::Validation("embedded role must be present in signers".into())
-                })?;
-            signer["embedded"] = serde_json::json!(true);
-        }
+        super::assignments::apply_embedded(&mut payload, "role_id", &options.embedded_role_ids)?;
         let path = self.http.path(&[
             "accounts",
             self.account_id.as_str(),

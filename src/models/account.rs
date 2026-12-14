@@ -350,6 +350,9 @@ pub struct SigningFeatures {
     /// `false` when absent.
     #[serde(rename = "VerificationBypass", default)]
     pub verification_bypass: bool,
+    /// Team-based access to workspace documents and envelopes.
+    #[serde(rename = "Teams", default)]
+    pub teams: bool,
     /// Embedded signing.
     #[serde(rename = "Embed", default)]
     pub embed: bool,
@@ -436,6 +439,9 @@ pub struct SubscriptionFeature {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AccountIdentity {
+    /// Resource discriminator, when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     /// Identity identifier.
     #[serde(default)]
     pub id: Option<String>,

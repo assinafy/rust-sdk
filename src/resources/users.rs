@@ -93,6 +93,9 @@ impl<'a> UsersApi<'a> {
     ///     "telephone": null,
     ///     "government_id": null,
     ///     "is_email_verified": true,
+    ///     "is_mfa_enabled": false,
+    ///     "is_password_set": true,
+    ///     "language": "en",
     ///     "has_accepted_terms": true,
     ///     "created_at": "2026-05-12T18:05:11Z",
     ///     "to_be_deleted_at": null

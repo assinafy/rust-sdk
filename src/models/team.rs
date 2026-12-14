@@ -20,6 +20,9 @@ pub enum TeamVisibility {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Team {
+    /// Resource discriminator, when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     /// Team identifier.
     pub id: String,
     /// Display name (at most 64 characters).

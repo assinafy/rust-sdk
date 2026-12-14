@@ -9,8 +9,8 @@ use crate::error::{Error, Result};
 use crate::http::HttpClient;
 use crate::models::{
     Assignment, AssignmentMethod, CostEstimate, NotificationMethod, ResendNotificationResult,
-    ScheduledSend, SignDocumentItem, SignerCapacity, SignerIdentityReview, VerificationMethod,
-    WhatsAppNotification,
+    ScheduledSend, SignDocumentItem, SignValue, SignerCapacity, SignerIdentityReview,
+    VerificationMethod, WhatsAppNotification,
 };
 use crate::pagination::Page;
 
@@ -69,7 +69,8 @@ pub struct CreateAssignmentSigner {
     /// Override verification method for this signer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_method: Option<VerificationMethod>,
-    /// Override notification methods for this signer.
+    /// One notification channel matching the verification method. Omit
+    /// or send an empty array to infer the channel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification_methods: Option<Vec<NotificationMethod>>,
 }
@@ -361,21 +362,55 @@ fn assignment_payload(
     if let Some(reminder) = options.reminder {
         payload["reminder"] = serde_json::to_value(reminder)?;
     }
-    for id in &options.embedded_signer_ids {
-        let signer = payload["signers"]
-            .as_array_mut()
-            .and_then(|signers| {
-                signers
-                    .iter_mut()
-                    .find(|signer| signer["id"].as_str() == Some(id))
-            })
-            .ok_or_else(|| {
-                Error::Validation("embedded signer must be present in signers".into())
-            })?;
-        signer["embedded"] = serde_json::json!(true);
-    }
+    apply_embedded(&mut payload, "id", &options.embedded_signer_ids)?;
     apply_signer_capacities(&mut payload, body, options)?;
     Ok(payload)
+}
+
+pub(super) fn apply_embedded(
+    payload: &mut serde_json::Value,
+    key: &str,
+    ids: &[String],
+) -> Result<()> {
+    for id in ids {
+        let signer = payload["signers"]
+            .as_array_mut()
+            .and_then(|signers| signers.iter_mut().find(|s| s[key].as_str() == Some(id)))
+            .ok_or_else(|| {
+                Error::Validation(format!("embedded {key} must be present in signers"))
+            })?;
+        validate_embedded(signer["verification_method"].as_str())?;
+        signer["embedded"] = serde_json::json!(true);
+    }
+    Ok(())
+}
+
+pub(super) fn validate_embedded(verification: Option<&str>) -> Result<()> {
+    if verification.is_some_and(|v| !matches!(v, "Email" | "Whatsapp" | "Bypass")) {
+        return Err(Error::Validation(
+            "embedded signers require Email, Whatsapp or Bypass verification".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_notification(
+    verification: Option<&VerificationMethod>,
+    notifications: &[NotificationMethod],
+) -> Result<()> {
+    if notifications.len() > 1 {
+        return Err(Error::Validation(
+            "only one notification method is allowed per signer".into(),
+        ));
+    }
+    if let (Some(method), [channel]) = (verification, notifications) {
+        if matches!(method.as_str(), "Email" | "Whatsapp") && method.as_str() != channel.as_str() {
+            return Err(Error::Validation(
+                "Email and Whatsapp verification require the matching notification method".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_signer_capacities(
@@ -419,21 +454,25 @@ fn validate_create_assignment(body: &CreateAssignmentBody) -> Result<()> {
             "assignment creation requires at least one signer".into(),
         ));
     }
-    validate_digital_certificate_method(body)
+    validate_signer_methods(body)
 }
 
-fn validate_digital_certificate_method(body: &CreateAssignmentBody) -> Result<()> {
-    if body.method == AssignmentMethod::Collect
-        && body.signers.iter().flatten().any(|signer| {
-            signer
+fn validate_signer_methods(body: &CreateAssignmentBody) -> Result<()> {
+    for signer in body.signers.iter().flatten() {
+        if body.method == AssignmentMethod::Collect
+            && signer
                 .verification_method
                 .as_ref()
-                .is_some_and(|method| method.as_str() == "DigitalCertificate")
-        })
-    {
-        return Err(Error::Validation(
-            DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE.into(),
-        ));
+                .is_some_and(|m| m.as_str() == "DigitalCertificate")
+        {
+            return Err(Error::Validation(
+                DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE.into(),
+            ));
+        }
+        validate_notification(
+            signer.verification_method.as_ref(),
+            signer.notification_methods.as_deref().unwrap_or_default(),
+        )?;
     }
     Ok(())
 }
@@ -483,7 +522,9 @@ impl AssignmentField {
         }
     }
 
-    /// Set visual placement settings.
+    /// Set `left`, `top`, `width`, `height` and `fontSize` in 150-DPI page
+    /// pixels. Keep the rectangle inside the page bounds. Radio buttons
+    /// need one line per choice.
     pub fn display_settings(mut self, settings: impl Into<serde_json::Value>) -> Self {
         self.display_settings = Some(settings.into());
         self
@@ -824,7 +865,7 @@ impl<'a> AssignmentsApi<'a> {
         body: &EstimateAssignmentCostBody,
         options: &AssignmentCreateOptions,
     ) -> Result<CostEstimate> {
-        validate_digital_certificate_method(body)?;
+        validate_signer_methods(body)?;
         let path = self.http.path(&[
             "documents",
             document_id.as_ref(),
@@ -1248,6 +1289,10 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// `POST /documents/{document_id}/assignments/{assignment_id}`.
     ///
+    /// For virtual signing send an empty array after confirming signer data.
+    /// For collect signing store both signature and initials first. Use
+    /// [`Self::sign_with_values`] for checkboxes, JSON numbers and empty values.
+    ///
     /// # Request payload
     ///
     /// ```json
@@ -1267,8 +1312,8 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
-    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "virtual",
-    ///   "items": [ { "id": "68d7f3e1c2a4b5d6e7f80912", "completed": true } ] } }
+    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "collect",
+    ///   "items": [ { "id": "103033c9d33326458deb74fc3052", "completed": true } ] } }
     /// ```
     pub async fn sign<D: AsRef<str>, A: AsRef<str>, I>(
         &self,
@@ -1279,13 +1324,60 @@ impl<'a> AssignmentsApi<'a> {
     where
         I: IntoIterator<Item = SignDocumentItem>,
     {
+        self.send_items(document_id, assignment_id, items).await
+    }
+
+    /// Submit mixed collect values with the signer's access code.
+    ///
+    /// `POST /documents/{document_id}/assignments/{assignment_id}`.
+    /// Use the choices on the signer's item. Omit read-only items. The signer
+    /// needs both a stored signature and initials before completing a collect request.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// [
+    ///   {"itemId":"item_1","fieldId":"field_1","pageId":"page_1","value":true},
+    ///   {"itemId":"item_2","fieldId":"field_2","pageId":"page_1","value":"Annual"},
+    ///   {"itemId":"item_3","fieldId":"field_3","pageId":"page_1","value":0},
+    ///   {"itemId":"item_4","fieldId":"field_4","pageId":"page_1","value":null}
+    /// ]
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// The current assignment, limited to the signer's items.
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"id":"assignment_1","method":"collect","items":[
+    ///   {"id":"item_1","completed":true,"value":true},
+    ///   {"id":"item_2","completed":true,"value":"Annual"},
+    ///   {"id":"item_3","completed":true,"value":0},
+    ///   {"id":"item_4","completed":true,"value":null}
+    /// ]}}
+    /// ```
+    pub async fn sign_with_values(
+        &self,
+        document_id: impl AsRef<str>,
+        assignment_id: impl AsRef<str>,
+        items: impl IntoIterator<Item = SignDocumentItem<SignValue>>,
+    ) -> Result<serde_json::Value> {
+        self.send_items(document_id, assignment_id, items).await
+    }
+
+    async fn send_items<V: Serialize>(
+        &self,
+        document_id: impl AsRef<str>,
+        assignment_id: impl AsRef<str>,
+        items: impl IntoIterator<Item = SignDocumentItem<V>>,
+    ) -> Result<serde_json::Value> {
         let path = self.http.path(&[
             "documents",
             document_id.as_ref(),
             "assignments",
             assignment_id.as_ref(),
         ])?;
-        let items: Vec<SignDocumentItem> = items.into_iter().collect();
+        let items: Vec<_> = items.into_iter().collect();
         let req = self.http.request_signer(Method::POST, &path)?.json(&items);
         self.http.send_envelope(req).await
     }
@@ -1435,7 +1527,7 @@ mod tests {
                 .verification_method(VerificationMethod::Other("DigitalCertificate".into()))],
         );
         assert!(matches!(
-            validate_digital_certificate_method(&other_variant),
+            validate_signer_methods(&other_variant),
             Err(Error::Validation(code)) if code == DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE
         ));
 

@@ -511,3 +511,77 @@ async fn certificated_renders_send_the_artifact_query_with_a_workspace_credentia
         .await;
     assert!(matches!(page, Err(Error::Config(_))));
 }
+
+#[tokio::test]
+async fn signer_channels_and_embedded_methods_are_checked_before_sending() {
+    use assinafy::models::{NotificationMethod, VerificationMethod};
+    use assinafy::resources::CreateAssignmentSigner;
+    let client = validation_client();
+    for channels in [
+        vec![NotificationMethod::Whatsapp],
+        vec![NotificationMethod::Email, NotificationMethod::Whatsapp],
+    ] {
+        let body = CreateAssignmentBody::from_signers(
+            AssignmentMethod::Virtual,
+            [CreateAssignmentSigner::new("signer")
+                .verification_method(VerificationMethod::Email)
+                .notification_methods(channels)],
+        );
+        assert!(matches!(
+            client.assignments().create("doc", &body).await,
+            Err(Error::Validation(_))
+        ));
+        assert!(matches!(
+            client.assignments().estimate_cost("doc", &body).await,
+            Err(Error::Validation(_))
+        ));
+    }
+    for method in [
+        VerificationMethod::DigitalCertificate,
+        VerificationMethod::id_document_face_match_basic(),
+    ] {
+        let body = CreateAssignmentBody::from_signers(
+            AssignmentMethod::Virtual,
+            [CreateAssignmentSigner::new("signer").verification_method(method.clone())],
+        );
+        assert!(matches!(
+            client
+                .assignments()
+                .create_with_options(
+                    "doc",
+                    &body,
+                    &AssignmentCreateOptions::default().embedded_signer("signer")
+                )
+                .await,
+            Err(Error::Validation(_))
+        ));
+        let template =
+            CreateDocumentFromTemplateBody::default()
+                .signers([
+                    TemplateDocumentSigner::existing("role", "signer").verification_method(method)
+                ]);
+        assert!(matches!(
+            client
+                .templates("acc")
+                .create_document_with_options(
+                    "template",
+                    &template,
+                    &TemplateDocumentOptions::default().embedded_role("role")
+                )
+                .await,
+            Err(Error::Validation(_))
+        ));
+    }
+    let body = CreateAssignmentBody::from_signers(
+        AssignmentMethod::Virtual,
+        [CreateAssignmentSigner::new("signer")
+            .verification_method(VerificationMethod::Email)
+            .notification_methods(vec![])],
+    );
+    let (client, server) = mock(json!({"id":"assignment"}));
+    client.assignments().create("doc", &body).await.unwrap();
+    assert_eq!(
+        server.join().unwrap().body["signers"][0]["notification_methods"],
+        json!([])
+    );
+}

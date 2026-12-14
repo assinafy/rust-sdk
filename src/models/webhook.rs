@@ -75,7 +75,7 @@ pub enum WebhookDispatchKind {
     Scheduled,
     /// Probe sent to test a paused endpoint.
     Probe,
-    /// Delivery requested through the retry endpoint.
+    /// Delivery requested through retry or a test delivery.
     Manual,
     /// A server value not yet modeled by the SDK.
     #[serde(untagged)]
@@ -152,7 +152,7 @@ impl fmt::Debug for WebhookDispatch {
             .field("activity_id", &self.activity_id)
             .field("endpoint_id", &self.endpoint_id)
             .field("endpoint", &self.endpoint.as_ref().map(|_| "**redacted**"))
-            .field("payload", &self.payload)
+            .field("payload", &self.payload.as_ref().map(|_| "**redacted**"))
             .field("delivered", &self.delivered)
             .field("webhook_id", &self.webhook_id)
             .field("attempt", &self.attempt)
@@ -160,8 +160,11 @@ impl fmt::Debug for WebhookDispatch {
             .field("will_retry", &self.will_retry)
             .field("http_status", &self.http_status)
             .field("duration_ms", &self.duration_ms)
-            .field("response_body", &self.response_body)
-            .field("error", &self.error)
+            .field(
+                "response_body",
+                &self.response_body.as_ref().map(|_| "**redacted**"),
+            )
+            .field("error", &self.error.as_ref().map(|_| "**redacted**"))
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()
@@ -240,7 +243,7 @@ impl fmt::Debug for WebhookEndpoint {
 /// Verify the Standard Webhooks signature over the raw body before parsing it
 /// into this type. Unlike REST responses, timestamps in webhook payloads are
 /// Unix seconds.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WebhookEvent {
     /// Activity identifier that produced the event.
@@ -264,6 +267,17 @@ pub struct WebhookEvent {
     pub object: serde_json::Value,
     /// Workspace that owns the event.
     pub account_id: String,
+}
+
+impl fmt::Debug for WebhookEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookEvent")
+            .field("id", &self.id)
+            .field("event", &self.event)
+            .field("created_at", &self.created_at)
+            .field("account_id", &self.account_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A webhook endpoint's Standard Webhooks signing secret (`whsec_…`).

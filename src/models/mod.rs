@@ -43,8 +43,8 @@ pub use assignment::{
     Assignment, AssignmentItem, AssignmentItemField, AssignmentItemSigner, AssignmentMethod,
     AssignmentSigner, AssignmentSummary, AssignmentSummarySigner, CopyReceiver, NotificationEvent,
     NotificationHistoryEntry, NotificationMethod, NotificationStatus, ResendCostBreakdownItem,
-    ResendCostEstimate, ResendNotificationResult, SignDocumentItem, SigningUrl, VerificationMethod,
-    WhatsAppButton, WhatsAppNotification,
+    ResendCostEstimate, ResendNotificationResult, SignDocumentItem, SignValue, SigningUrl,
+    VerificationMethod, WhatsAppButton, WhatsAppNotification,
 };
 pub use assignment::{DocumentSignerCapacity, SignerCapacity, SignerNotificationHistory};
 pub use contract::{
@@ -61,7 +61,7 @@ pub use envelope::{
     DocumentEnvelope, EnvelopeActivity, EnvelopeCancellation, EnvelopeDocument,
     EnvelopeReminderResult, EnvelopeSigner,
 };
-pub use field::{FieldDefinition, FieldType, FieldValidationResult};
+pub use field::{ChoiceDisplay, FieldDefinition, FieldType, FieldValidationResult};
 pub use identity::{
     IdentityReviewCheck, IdentityReviewDocument, IdentityReviewExpected, IdentityReviewMatches,
     IdentityReviewReason, IdentityReviewer, IdentityVerification, IdentityVerificationSession,

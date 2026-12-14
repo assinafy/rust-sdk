@@ -867,15 +867,25 @@ fn self_user_decodes_live_users_self_shape() {
 
     let live = r#"{"user":{"id":"user-id","name":"Example User",
         "email":"user@example.invalid","telephone":null,"government_id":"",
-        "is_email_verified":true,"has_accepted_terms":true,"is_password_set":true,
+        "is_email_verified":true,"has_accepted_terms":true,"is_password_set":true,"is_mfa_enabled":true,
         "created_at":"2026-05-12T18:05:11Z","to_be_deleted_at":null},
         "accounts":[{"id":"acc_1234567890abcdef12345678","name":"Example Workspace","roles":["owner"],
+        "resource":"account","primary_color":"112233","secondary_color":"aabbcc","notification_sender_type":"Account",
         "is_delete_allowed":true,"created_at":"2026-05-12T18:05:11Z"}]}"#;
     let me: SelfUser = serde_json::from_str(live).unwrap();
     assert_eq!(me.user.email, "user@example.invalid");
     assert!(me.user.is_password_set);
     assert_eq!(me.accounts.len(), 1);
     assert_eq!(me.accounts[0].roles, vec!["owner"]);
+    assert_eq!(me.user.is_mfa_enabled, Some(true));
+    let acc: assinafy::models::Account = me.accounts[0].clone().into();
+    assert_eq!(acc.primary_color.as_deref(), Some("112233"));
+    assert_eq!(acc.secondary_color.as_deref(), Some("aabbcc"));
+    assert_eq!(acc.resource.as_deref(), Some("account"));
+    assert_eq!(
+        acc.notification_sender_type,
+        Some(assinafy::models::NotificationSenderType::Account)
+    );
 }
 
 #[test]
@@ -925,7 +935,8 @@ fn webhook_endpoint_models_parse_and_redact_private_urls() {
     let subscription: WebhookSubscription =
         serde_json::from_value(serde_json::json!({"url": private_url})).unwrap();
     let dispatch: WebhookDispatch = serde_json::from_value(serde_json::json!({
-        "id": "dispatch", "event": "document_ready", "endpoint": private_url
+        "id": "dispatch", "event": "webhook_test", "endpoint": private_url,
+        "payload":{"object":{"url":private_url}}, "error":private_url,"response_body":private_url
     }))
     .unwrap();
     let register = RegisterWebhookBody::new(private_url, "user@example.invalid");
@@ -936,6 +947,10 @@ fn webhook_endpoint_models_parse_and_redact_private_urls() {
     assert!(rendered.contains("redacted"));
     assert_eq!(serde_json::to_value(&endpoint).unwrap()["url"], private_url);
     assert_eq!(serde_json::to_value(&register).unwrap()["url"], private_url);
+    assert_eq!(
+        serde_json::to_value(&dispatch).unwrap()["payload"]["object"]["url"],
+        private_url
+    );
 }
 
 #[test]
@@ -959,12 +974,13 @@ fn webhook_delivery_models_cover_attempts_and_the_signed_event_body() {
         "event": "document_ready",
         "created_at": 1790000000,
         "subject": {"type": "User", "id": "user-id"},
-        "object": {"type": "Document", "id": "document-id"},
+        "object": {"type": "Document", "id": "document-id","signing_url":"sentinel-private"},
         "account_id": "acc_1234567890abcdef12345678"
     }))
     .unwrap();
     assert_eq!(event.created_at, 1790000000);
     assert_eq!(event.object["id"], "document-id");
+    assert!(!format!("{event:?}").contains("sentinel-private"));
 }
 
 #[tokio::test]

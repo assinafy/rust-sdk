@@ -5,7 +5,45 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::http::HttpClient;
-use crate::models::{FieldDefinition, FieldType, FieldValidationResult};
+use crate::models::{ChoiceDisplay, FieldDefinition, FieldType, FieldValidationResult};
+
+/// Choice settings for [`FieldsApi::create_with_options`] and [`FieldsApi::update_with_options`].
+/// Omitted settings are unchanged on update. Other field types ignore them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChoiceFieldOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::deserialize_nullable"
+    )]
+    display: Option<Option<ChoiceDisplay>>,
+}
+
+impl ChoiceFieldOptions {
+    /// Set 2–20 distinct options, required on creation. Each must be 1–100
+    /// Windows-1252 characters without surrounding spaces, control characters,
+    /// angle brackets or HTML entities. The API validates the text.
+    pub fn choices(mut self, choices: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.choices = Some(choices.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Show a menu or radio buttons. Pass `None` to reset to the default menu.
+    pub fn display(mut self, display: Option<ChoiceDisplay>) -> Self {
+        self.display = Some(display);
+        self
+    }
+}
+
+#[derive(Serialize)]
+struct FieldPayload<'a, T> {
+    #[serde(flatten)]
+    body: &'a T,
+    #[serde(flatten)]
+    options: &'a ChoiceFieldOptions,
+}
 
 /// Body for `POST /accounts/{account_id}/fields`.
 ///
@@ -34,7 +72,7 @@ pub struct CreateFieldBody {
     /// Whether this field is required.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_required: Option<bool>,
-    /// Compatibility field controlling whether this field is active.
+    /// Whether to offer this field for new placements.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_active: Option<bool>,
 }
@@ -68,7 +106,7 @@ impl CreateFieldBody {
         self
     }
 
-    /// Set the compatibility `is_active` create field.
+    /// Set whether to offer this field for new placements.
     pub fn active(mut self, active: bool) -> Self {
         self.is_active = Some(active);
         self
@@ -91,7 +129,7 @@ impl CreateFieldBody {
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateFieldBody {
-    /// Compatibility field for changing the field type.
+    /// New field type.
     #[serde(skip_serializing_if = "Option::is_none", rename = "type")]
     pub kind: Option<String>,
     /// New field name.
@@ -106,7 +144,7 @@ pub struct UpdateFieldBody {
         deserialize_with = "super::deserialize_nullable"
     )]
     pub regex: Option<Option<String>>,
-    /// Compatibility field for changing the required flag.
+    /// New required flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_required: Option<bool>,
     /// New active flag.
@@ -120,7 +158,7 @@ impl UpdateFieldBody {
         Self::default()
     }
 
-    /// Set the compatibility field type.
+    /// Set the field type.
     pub fn kind<S: Into<String>>(mut self, kind: S) -> Self {
         self.kind = Some(kind.into());
         self
@@ -145,7 +183,7 @@ impl UpdateFieldBody {
         self
     }
 
-    /// Set the compatibility required flag.
+    /// Set whether the signer must supply a value.
     pub fn required(mut self, required: bool) -> Self {
         self.is_required = Some(required);
         self
@@ -281,7 +319,8 @@ impl<'a> FieldsApi<'a> {
         Self { http, account_id }
     }
 
-    /// Create a field definition.
+    /// Create a field definition. For `choice` use [`Self::create_with_options`].
+    /// A required `checkbox` accepts only JSON `true` when signing.
     ///
     /// `POST /accounts/{account_id}/fields`.
     ///
@@ -302,7 +341,7 @@ impl<'a> FieldsApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "resource": "field",
+    ///     "resource": "field_definition",
     ///     "id": "103b03a56d52a4bea540f9af20a8",
     ///     "name": "Full name",
     ///     "type": "text",
@@ -317,10 +356,40 @@ impl<'a> FieldsApi<'a> {
     /// }
     /// ```
     pub async fn create(&self, body: &CreateFieldBody) -> Result<FieldDefinition> {
+        self.create_with_options(body, &ChoiceFieldOptions::default())
+            .await
+    }
+
+    /// Create a pick-one field with a workspace credential.
+    ///
+    /// `POST /accounts/{account_id}/fields`. Use `CreateFieldBody::new("choice", name)`.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// {"type":"choice","name":"Billing","choices":["Monthly","Annual"],"display":"radio"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"field_definition","id":"field_1",
+    /// "type":"choice","name":"Billing","choices":["Monthly","Annual"],"display":"radio",
+    /// "regex":null,"is_required":true,"is_active":true,"is_pre_defined":false,
+    /// "is_standard":false,"is_read_only":false,"is_visible":true}}
+    /// ```
+    pub async fn create_with_options(
+        &self,
+        body: &CreateFieldBody,
+        options: &ChoiceFieldOptions,
+    ) -> Result<FieldDefinition> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "fields"])?;
-        let req = self.http.request(Method::POST, &path)?.json(body);
+        let req = self
+            .http
+            .request(Method::POST, &path)?
+            .json(&FieldPayload { body, options });
         self.http.send_envelope(req).await
     }
 
@@ -360,7 +429,7 @@ impl<'a> FieldsApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "resource": "field",
+    ///     "resource": "field_definition",
     ///     "id": "103b03a56d52a4bea540f9af20a8",
     ///     "name": "Example Field",
     ///     "type": "text",
@@ -385,7 +454,8 @@ impl<'a> FieldsApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Update a field definition.
+    /// Update a field definition. For choice settings use [`Self::update_with_options`].
+    /// Standard fields cannot change. Other predefined fields accept only `is_active`.
     ///
     /// `PUT /accounts/{account_id}/fields/{field_id}`.
     ///
@@ -406,7 +476,7 @@ impl<'a> FieldsApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "resource": "field",
+    ///     "resource": "field_definition",
     ///     "id": "103b03a56d52a4bea540f9af20a8",
     ///     "name": "Full name (updated)",
     ///     "type": "text",
@@ -425,13 +495,46 @@ impl<'a> FieldsApi<'a> {
         field_id: S,
         body: &UpdateFieldBody,
     ) -> Result<FieldDefinition> {
+        self.update_with_options(field_id, body, &ChoiceFieldOptions::default())
+            .await
+    }
+
+    /// Update choice settings with a workspace credential.
+    ///
+    /// `PUT /accounts/{account_id}/fields/{field_id}`. Existing items retain
+    /// their original options but use the current display. A placed field
+    /// cannot change into or out of a checkbox or choice.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// {"choices":["Monthly","Quarterly"],"display":null}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"field_definition","id":"field_1",
+    /// "type":"choice","name":"Billing","choices":["Monthly","Quarterly"],"display":"menu",
+    /// "regex":null,"is_required":true,"is_active":true,"is_pre_defined":false,
+    /// "is_standard":false,"is_read_only":false,"is_visible":true}}
+    /// ```
+    pub async fn update_with_options(
+        &self,
+        field_id: impl AsRef<str>,
+        body: &UpdateFieldBody,
+        options: &ChoiceFieldOptions,
+    ) -> Result<FieldDefinition> {
         let path = self.http.path(&[
             "accounts",
             self.account_id.as_str(),
             "fields",
             field_id.as_ref(),
         ])?;
-        let req = self.http.request(Method::PUT, &path)?.json(body);
+        let req = self
+            .http
+            .request(Method::PUT, &path)?
+            .json(&FieldPayload { body, options });
         self.http.send_envelope(req).await
     }
 
@@ -464,6 +567,10 @@ impl<'a> FieldsApi<'a> {
     }
 
     /// Validate a value against one field definition.
+    ///
+    /// For a checkbox send a JSON boolean. For a choice send the exact text.
+    /// With a signer code, validation considers choices offered on any of
+    /// that signer's documents. Signing checks each item's own choices.
     ///
     /// `POST /accounts/{account_id}/fields/{field_id}/validate`. Works in both
     /// the authenticated-user context (API key / bearer) and the signer

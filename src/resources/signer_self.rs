@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::http::HttpClient;
 use crate::models::{
     ArtifactName, Document, IdentityVerification, IdentityVerificationSession, SignDocumentItem,
-    Signer, SignerSelf, SignerTermsAcceptance, SignerType,
+    SignValue, Signer, SignerSelf, SignerTermsAcceptance, SignerType,
 };
 use crate::pagination::Page;
 
@@ -761,6 +761,10 @@ impl<'a> SignerSelfApi<'a> {
     /// `POST /documents/{document_id}/assignments/{assignment_id}`. Forwards to
     /// [`AssignmentsApi::sign`](crate::resources::AssignmentsApi::sign).
     ///
+    /// For virtual signing send an empty array after confirming signer data.
+    /// For collect signing store both signature and initials first. Use
+    /// [`Self::sign_with_values`] for checkboxes, JSON numbers and empty values.
+    ///
     /// # Request payload
     ///
     /// ```json
@@ -780,8 +784,8 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
-    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "virtual",
-    ///   "items": [ { "id": "68d7f3e1c2a4b5d6e7f80912", "completed": true } ] } }
+    ///   "id": "103030ae6ce8df44ac1a5ba59781", "method": "collect",
+    ///   "items": [ { "id": "103033c9d33326458deb74fc3052", "completed": true } ] } }
     /// ```
     pub async fn sign<D: AsRef<str>, A: AsRef<str>, I>(
         &self,
@@ -794,6 +798,46 @@ impl<'a> SignerSelfApi<'a> {
     {
         crate::resources::AssignmentsApi::new(self.http)
             .sign(document_id, assignment_id, items)
+            .await
+    }
+
+    /// Submit mixed collect values with the signer's access code.
+    ///
+    /// `POST /documents/{document_id}/assignments/{assignment_id}`.
+    /// Use the choices on the signer's item. Omit read-only items. The signer
+    /// needs both a stored signature and initials before completing a collect request.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// [
+    ///   {"itemId":"item_1","fieldId":"field_1","pageId":"page_1","value":true},
+    ///   {"itemId":"item_2","fieldId":"field_2","pageId":"page_1","value":"Annual"},
+    ///   {"itemId":"item_3","fieldId":"field_3","pageId":"page_1","value":0},
+    ///   {"itemId":"item_4","fieldId":"field_4","pageId":"page_1","value":null}
+    /// ]
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// The current assignment, limited to the signer's items.
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"id":"assignment_1","method":"collect","items":[
+    ///   {"id":"item_1","completed":true,"value":true},
+    ///   {"id":"item_2","completed":true,"value":"Annual"},
+    ///   {"id":"item_3","completed":true,"value":0},
+    ///   {"id":"item_4","completed":true,"value":null}
+    /// ]}}
+    /// ```
+    pub async fn sign_with_values(
+        &self,
+        document_id: impl AsRef<str>,
+        assignment_id: impl AsRef<str>,
+        items: impl IntoIterator<Item = SignDocumentItem<SignValue>>,
+    ) -> Result<serde_json::Value> {
+        crate::resources::AssignmentsApi::new(self.http)
+            .sign_with_values(document_id, assignment_id, items)
             .await
     }
 
@@ -1371,7 +1415,7 @@ impl SignerSelfApi<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"document-id","name":"example.pdf","status":"pending_signature","envelope":{"id":"envelope-id","name":"Example envelope"}}}
+    /// {"status":200,"message":"","data":{"id":"document-id","name":"example.pdf","status":"pending_signature","current_signer":{"id":"signer-id","verification_method":"Email","notification_methods":["Email"],"completed":false},"is_signer_access_closed":false,"certified_copy":{"available":false,"notification_method":"Email","resends_left":null},"envelope":{"id":"envelope-id","name":"Example envelope"}}}
     /// ```
     pub async fn current_document_with_envelope(
         &self,

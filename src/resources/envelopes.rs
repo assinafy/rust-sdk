@@ -297,29 +297,23 @@ impl CreateEnvelopeBody {
         }
         for signer in &self.signers {
             if let Some(notifications) = &signer.notification_methods {
-                if notifications.len() != 1 {
+                if notifications.is_empty() {
                     return Err(Error::Validation(
-                        "each envelope signer requires exactly one notification method".into(),
+                        "omit notification_methods to infer the channel".into(),
                     ));
                 }
-                if let Some(verification) = &signer.verification_method {
-                    let notification = notifications[0].as_str();
-                    if matches!(verification.as_str(), "Email" | "Whatsapp")
-                        && verification.as_str() != notification
-                    {
-                        return Err(Error::Validation("Email and Whatsapp verification require the matching notification method".into()));
-                    }
-                }
+                super::assignments::validate_notification(
+                    signer.verification_method.as_ref(),
+                    notifications,
+                )?;
             }
-            if signer.embedded == Some(true)
-                && signer
-                    .verification_method
-                    .as_ref()
-                    .is_some_and(|m| !matches!(m.as_str(), "Email" | "Whatsapp" | "Bypass"))
-            {
-                return Err(Error::Validation(
-                    "embedded signers require Email, Whatsapp or Bypass verification".into(),
-                ));
+            if signer.embedded == Some(true) {
+                super::assignments::validate_embedded(
+                    signer
+                        .verification_method
+                        .as_ref()
+                        .map(VerificationMethod::as_str),
+                )?;
             }
         }
         Ok(())
@@ -633,7 +627,7 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn get(&self, envelope_id: &str) -> Result<DocumentEnvelope> {
         let req = self
@@ -652,7 +646,7 @@ impl<'a> EnvelopesApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Updated contract","message":null,"documents":[{"id":"document_2","position":1,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_1","position":2,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Updated contract","team_id":null,"message":null,"documents":[{"id":"document_2","position":1,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_1","position":2,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn update(
         &self,
@@ -830,7 +824,7 @@ impl<'a> EnvelopesApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_2","position":2,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_2","position":2,"name":"Contract 2.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn add_document(
         &self,
@@ -855,7 +849,7 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn remove_document(
         &self,
@@ -911,7 +905,7 @@ impl CreateEnvelopeRequest<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn send(self) -> Result<DocumentEnvelope> {
         self.body.validate()?;
@@ -972,7 +966,7 @@ impl ListEnvelopesRequest<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"thumbnail":"https://api.example.invalid/v1/documents/document_1/thumbnail"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"team_id":null,"created_at":"2026-11-04T12:00:00Z"}]}
+    /// {"status":200,"message":"","data":[{"id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"thumbnail":"https://api.example.invalid/v1/documents/document_1/thumbnail"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"team_id":null,"created_at":"2026-11-04T12:00:00Z"}]}
     /// ```
     pub async fn send(self) -> Result<Page<DocumentEnvelope>> {
         if self

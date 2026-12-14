@@ -101,7 +101,8 @@ pub use envelopes::{
     UpdateEnvelopeBody,
 };
 pub use fields::{
-    CreateFieldBody, FieldsApi, ListFieldsRequest, UpdateFieldBody, ValidateFieldEntry,
+    ChoiceFieldOptions, CreateFieldBody, FieldsApi, ListFieldsRequest, UpdateFieldBody,
+    ValidateFieldEntry,
 };
 pub use oauth::{
     AuthorizationRequest, OAuthApi, PkceChallenge, RevokeRequest, TokenRequest, scope,

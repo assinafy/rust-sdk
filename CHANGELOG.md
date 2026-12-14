@@ -4,6 +4,24 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.15.0] - 2026-12-14
+
+### Added
+
+- Create and update choice fields with `ChoiceFieldOptions`. Field definitions and assignment
+  items expose the available choices and display style.
+- `sign_with_values` accepts text, checkboxes, JSON numbers and empty values in one request.
+  `sign` continues to take string values.
+- `TagsApi::expand` requests tag usage and document, template and default-tag counts.
+- Workspace signing features include Teams. Profile and workspace models preserve additional
+  account metadata and the user's optional MFA status.
+
+### Fixed
+
+- Assignment creation, scheduling and estimates reject mismatched notification channels.
+  Embedded assignment and template requests reject incompatible verification methods.
+- Webhook debug output omits private event data and endpoint responses.
+
 ## [3.14.0] - 2026-12-11
 
 ### Added

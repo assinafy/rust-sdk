@@ -582,7 +582,7 @@ impl AccountApi<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"acc_1234567890abcdef12345678","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"VerificationIdDocumentFaceMatchBasic":false,"WhatsappNotification":true,"VerificationBypass":false,"Embed":false}}}
+    /// {"status":200,"message":"","data":{"id":"acc_1234567890abcdef12345678","name":"Example Workspace","signing_features":{"DigitalCertificate":true,"VerificationIdDocumentFaceMatchBasic":false,"WhatsappNotification":true,"Teams":true,"Embed":false}}}
     /// ```
     pub async fn get_with_signing_features(&self) -> Result<Account> {
         let path = self.http.path(&["accounts", &self.account_id])?;

@@ -491,3 +491,138 @@ fn client_error_and_request_futures_are_send() {
         None,
     ));
 }
+
+#[tokio::test]
+async fn choice_fields_preserve_display_and_distinguish_reset_from_omission() {
+    use assinafy::models::ChoiceDisplay;
+    use assinafy::resources::{ChoiceFieldOptions, CreateFieldBody};
+
+    let options = ChoiceFieldOptions::default()
+        .choices(["Monthly", "Annual"])
+        .display(Some(ChoiceDisplay::Radio));
+    let (client, server) = mock(json!({"id":"field","name":"Billing","type":"choice",
+        "choices":["Monthly","Annual"],"display":"radio","is_required":true}));
+    let field = api_key(&client)
+        .fields("acc")
+        .create_with_options(&CreateFieldBody::new("choice", "Billing"), &options)
+        .await
+        .unwrap();
+    let req = server.join().unwrap();
+    check(&req, "POST", "/v1/accounts/acc/fields");
+    assert_eq!(
+        req.body,
+        json!({"name":"Billing","type":"choice",
+        "choices":["Monthly","Annual"],"display":"radio"})
+    );
+    assert_eq!(field.display, Some(ChoiceDisplay::Radio));
+    assert_eq!(field.choices.unwrap(), ["Monthly", "Annual"]);
+
+    let reset = ChoiceFieldOptions::default().display(None);
+    let parsed: ChoiceFieldOptions = serde_json::from_value(json!({"display":null})).unwrap();
+    assert_eq!(
+        serde_json::to_value(parsed).unwrap(),
+        json!({"display":null})
+    );
+    let (client, server) =
+        mock(json!({"id":"field","name":"Billing","type":"choice","display":"menu"}));
+    let field = api_key(&client)
+        .fields("acc")
+        .update_with_options("field", &UpdateFieldBody::new().required(false), &reset)
+        .await
+        .unwrap();
+    let req = server.join().unwrap();
+    check(&req, "PUT", "/v1/accounts/acc/fields/field");
+    assert_eq!(req.body, json!({"display":null,"is_required":false}));
+    assert_eq!(field.display, Some(ChoiceDisplay::Menu));
+
+    let (client, server) = mock(json!({"id":"check","name":"Agree","type":"checkbox"}));
+    api_key(&client)
+        .fields("acc")
+        .create(&CreateFieldBody::new("checkbox", "Agree"))
+        .await
+        .unwrap();
+    assert_eq!(
+        server.join().unwrap().body,
+        json!({"name":"Agree","type":"checkbox"})
+    );
+}
+
+#[tokio::test]
+async fn collect_signing_preserves_scalar_types_and_item_choices() {
+    use assinafy::models::{AssignmentItem, ChoiceDisplay, SignValue};
+    let item: AssignmentItem = serde_json::from_value(json!({"id":"choice","field":{
+        "id":"billing","type":"choice","choices":["Monthly","Annual"],"display":"tiles","is_required":true
+    }})).unwrap();
+    let field = item.field.unwrap();
+    assert_eq!(field.display, Some(ChoiceDisplay::Other("tiles".into())));
+    assert_eq!(field.is_required, Some(true));
+    let items = [
+        SignDocumentItem::with_value(
+            item.id,
+            field.id,
+            "p",
+            SignValue::Text(field.choices.unwrap().remove(1)),
+        ),
+        SignDocumentItem::with_value("check", "agree", "p", SignValue::Checkbox(false)),
+        SignDocumentItem::with_value("num", "count", "p", SignValue::Number(0.into())),
+        SignDocumentItem::with_value("note", "extra", "p", SignValue::Empty),
+    ];
+    let (client, server) = mock(json!({"id":"assignment"}));
+    let response = signer(&client)
+        .signer_self()
+        .sign_with_values("doc", "assignment", items)
+        .await
+        .unwrap();
+    assert_eq!(response["id"], "assignment");
+    let request = server.join().unwrap();
+    check_signer(&request, "POST", "/v1/documents/doc/assignments/assignment");
+    assert_eq!(
+        request.body,
+        json!([
+            {"itemId":"choice","fieldId":"billing","pageId":"p","value":"Annual"},
+            {"itemId":"check","fieldId":"agree","pageId":"p","value":false},
+            {"itemId":"num","fieldId":"count","pageId":"p","value":0},
+            {"itemId":"note","fieldId":"extra","pageId":"p","value":null}
+        ])
+    );
+    assert!(matches!(
+        api_key(&validation_client())
+            .assignments()
+            .sign_with_values("doc", "assignment", [])
+            .await,
+        Err(Error::Config(_))
+    ));
+    let (client, server) = mock(json!({"id":"assignment"}));
+    signer(&client)
+        .assignments()
+        .sign("doc", "assignment", [])
+        .await
+        .unwrap();
+    assert_eq!(server.join().unwrap().body, json!([]));
+}
+
+#[tokio::test]
+async fn expanded_tag_counts_distinguish_zero_from_absent() {
+    let (client, server) = mock(
+        json!([{"id":"a","name":"Contracts","documents_count":0,"in_use":true,
+        "templates_count":2,"default_for_templates_count":1},{"id":"b","name":"Invoices"}]),
+    );
+    let expand = "in_use,documents_count,templates_count,default_for_templates_count";
+    let page = api_key(&client)
+        .tags("acc")
+        .expand(expand)
+        .list()
+        .search("c")
+        .send()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(query(&request, "expand"), [expand]);
+    assert_eq!(query(&request, "search"), ["c"]);
+    let tag = &page.data[0];
+    assert_eq!(tag.in_use, Some(true));
+    assert_eq!(tag.documents_count, Some(0));
+    assert_eq!(tag.templates_count, Some(2));
+    assert_eq!(tag.default_for_templates_count, Some(1));
+    assert_eq!(page.data[1].documents_count, None);
+}
