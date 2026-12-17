@@ -40,10 +40,9 @@ async fn main() -> assinafy::Result<()> {
         resource.scopes_supported.join(", ")
     );
 
-    let issuer = resource
-        .authorization_servers
-        .first()
-        .expect("the API must name at least one authorization server");
+    let issuer = resource.authorization_servers.first().ok_or_else(|| {
+        assinafy::Error::UnexpectedResponse("missing authorization server".into())
+    })?;
     let server = client.oauth().authorization_server_metadata(issuer).await?;
     println!("authorization url : {}", server.authorization_endpoint);
     println!("token endpoint      : {}", server.token_endpoint);
@@ -75,14 +74,9 @@ async fn main() -> assinafy::Result<()> {
         return Ok(());
     }
     let query = callback_parameters(callback.trim(), &redirect_uri, &state, &server.issuer)?;
-    let param = |name: &str| query.get(name).map(String::as_str);
-
-    if let Some(error) = param("error") {
-        let description = param("error_description").unwrap_or_default();
-        eprintln!("authorization failed: {error} {description}");
-        std::process::exit(1);
-    }
-    let code = param("code").expect("an approved response carries a code");
+    let code = query.get("code").ok_or_else(|| {
+        assinafy::Error::Validation("authorization was declined or no code was returned".into())
+    })?;
 
     // 4. Exchange the code at once (it expires 60 seconds after approval),
     //    repeating the `resource` sent in step 2.
@@ -162,7 +156,12 @@ fn callback_parameters(
             "callback state or issuer mismatch".into(),
         ));
     }
-    Ok(query)
+    match (query.get("code"), query.get("error")) {
+        (Some(value), None) | (None, Some(value)) if !value.trim().is_empty() => Ok(query),
+        _ => Err(assinafy::Error::Validation(
+            "expected one authorization code or error".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +183,9 @@ mod tests {
             valid.replace("state=expected", "state=other"),
             valid.replace(issuer, "https://other.example.invalid"),
             format!("{valid}&code=second"),
+            format!("{valid}&error=access_denied"),
+            format!("{base}?state=expected&iss={issuer}"),
+            format!("{base}?code=&state=expected&iss={issuer}"),
             format!("{base}?error=access_denied&state=other&iss={issuer}"),
         ] {
             assert!(matches!(

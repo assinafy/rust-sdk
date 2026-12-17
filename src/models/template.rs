@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::tag::Tag;
 
-/// Template lifecycle status.
+/// Template lifecycle status. The initial `New` state is retained in
+/// [`TemplateStatus::Unknown`]. Filters accept either initial letter case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateStatus {
@@ -59,6 +60,9 @@ pub struct Template {
     pub resource: Option<String>,
     /// Template identifier.
     pub id: String,
+    /// Team inherited by new documents. All team members can see its templates.
+    #[serde(default)]
+    pub team_id: Option<String>,
     /// Template (PDF) filename.
     pub name: String,
     /// Uploaded file name, which a template update can change. Documents

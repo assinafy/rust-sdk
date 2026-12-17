@@ -5,6 +5,7 @@
 //! estimate cost. Template CRUD by id and page download are also wrapped;
 //! the API serves them outside the published contract.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use bytes::Bytes;
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::http::{DOCUMENT_TYPES, FilePart, HttpClient};
-use crate::models::{CostEstimate, Document, Template};
+use crate::models::{CostEstimate, Document, SignerCapacity, Template};
 use crate::pagination::Page;
 
 /// Multipart body for creating a template from a source file
@@ -76,19 +77,19 @@ impl<'a> ListTemplatesRequest<'a> {
         self
     }
 
-    /// Compatibility sort expression outside the published contract; the API may ignore it.
+    /// Sort by `name` or `updated_at`. Prefix with `-` for descending (default `-updated_at`).
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
     }
 
-    /// Compatibility filter by template status outside the published contract; the API may ignore it.
+    /// Filter by comma-separated statuses such as `Ready,Processing`.
     pub fn status<S: Into<String>>(mut self, status: S) -> Self {
         self.status = Some(status.into());
         self
     }
 
-    /// Compatibility filter by tag IDs outside the published contract; the API may ignore it.
+    /// Require every supplied tag ID.
     pub fn tags<I, S>(mut self, tags: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -111,7 +112,7 @@ impl<'a> ListTemplatesRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "contract"}
+    /// {"page": 1, "per-page": 20, "search": "contract", "sort": "-updated_at", "status": "Ready", "tags": "tag_1,tag_2"}
     /// ```
     ///
     /// # Response payload
@@ -123,7 +124,7 @@ impl<'a> ListTemplatesRequest<'a> {
     ///     "name": "service-agreement.pdf",
     ///     "document_name": "service-agreement.pdf",
     ///     "message": "Please review and sign.",
-    ///     "status": "ready",
+    ///     "status": "Ready", "team_id": null,
     ///     "pages": [
     ///       { "id": "103b03b8c1a0", "number": 1, "height": 1651, "width": 1275,
     ///         "download_url": "https://api.example.invalid/v1/accounts/102d25a4a1b2c3d4e5f60718/templates/103b03b8e5f14a2c9d7e0011a2b3/pages/103b03b8c1a0d2e3f4a5b6c7d8e9/download" }
@@ -387,12 +388,40 @@ pub struct TemplateDocumentOptions {
     pub idempotency_key: Option<String>,
     /// Template role IDs whose signers should use embedded sessions.
     pub embedded_role_ids: Vec<String>,
-    /// Team to file the created document under; `None` leaves it visible to
-    /// the whole workspace.
+    /// Certificate capacities keyed by signing role ID.
+    pub role_capacities: BTreeMap<String, SignerCapacity>,
+    /// Destination for a workspace-wide template. A team template always
+    /// uses its own team. Omit this option or supply that same team.
     pub team_id: Option<String>,
 }
 
 impl TemplateDocumentOptions {
+    /// Set the capacity of a signing role on the certificate page.
+    pub fn sign_as(mut self, role_id: impl Into<String>, capacity: SignerCapacity) -> Self {
+        self.role_capacities.insert(role_id.into(), capacity);
+        self
+    }
+
+    fn apply(
+        &self,
+        body: &CreateDocumentFromTemplateBody,
+        payload: &mut serde_json::Value,
+        embedded: &[String],
+    ) -> Result<()> {
+        for signer in &body.signers {
+            super::assignments::validate_notification(
+                signer.verification_method.as_ref(),
+                signer.notification_methods.as_deref().unwrap_or_default(),
+            )?;
+        }
+        super::assignments::apply_signer_options(
+            payload,
+            body.signers.iter().map(|s| s.role_id.as_str()),
+            &self.role_capacities,
+            embedded,
+        )
+    }
+
     /// Set a finite, nonnegative spending ceiling.
     pub fn max_total_credits(mut self, credits: f64) -> Self {
         self.max_total_credits = Some(credits);
@@ -607,7 +636,7 @@ impl<'a> TemplatesApi<'a> {
     ///   "name": "service-agreement.pdf",
     ///   "document_name": "service-agreement.pdf",
     ///   "message": null,
-    ///   "status": "ready",
+    ///   "status": "Ready", "team_id": null,
     ///   "pages": [
     ///     { "id": "103b07167080eeee6abb709dfa0e", "number": 1,
     ///       "height": 1651, "width": 1275,
@@ -633,6 +662,43 @@ impl<'a> TemplatesApi<'a> {
             template_id.as_ref(),
         ])?;
         let req = self.http.request(Method::GET, &path)?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Move a template and its future documents. Existing documents stay put.
+    ///
+    /// `PUT /accounts/{account_id}/templates/{template_id}/team` requires
+    /// `templates:write` for OAuth. A creator may choose a team they belong
+    /// to. Only an owner can pass `None` to make the template workspace-wide.
+    ///
+    /// # Request payload
+    ///
+    /// Send a team ID or JSON `null`.
+    /// ```json
+    /// {"team_id":"team_1"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"template","id":"template_1","name":"Agreement","document_name":"Agreement.pdf","message":null,"status":"Ready","team_id":"team_1","pages":[],"roles":[],"tags":[],"default_document_tags":[],"created_at":"2026-12-01T12:00:00Z","updated_at":"2026-12-02T12:00:00Z"}}
+    /// ```
+    pub async fn move_to_team(
+        &self,
+        template_id: impl AsRef<str>,
+        team_id: Option<&str>,
+    ) -> Result<Template> {
+        let path = self.http.path(&[
+            "accounts",
+            &self.account_id,
+            "templates",
+            template_id.as_ref(),
+            "team",
+        ])?;
+        let req = self
+            .http
+            .request_workspace(Method::PUT, &path)?
+            .json(&serde_json::json!({"team_id":super::team_destination(team_id)?}));
         self.http.send_envelope(req).await
     }
 
@@ -666,7 +732,7 @@ impl<'a> TemplatesApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": {
     ///   "resource": "template", "id": "103b03b8e5f14a2c9d7e0011a2b3", "name": "agreement.pdf",
-    ///   "document_name": "agreement.pdf", "message": null, "status": "uploaded",
+    ///   "document_name": "agreement.pdf", "message": null, "status": "Uploaded",
     ///   "pages": [],
     ///   "roles": [ { "id": "103b03b8f1e2d3c4b5a697887766", "name": "TemplateEditor",
     ///     "assignment_type": "Editor", "created_at": "2026-07-20T18:06:41Z",
@@ -705,7 +771,7 @@ impl<'a> TemplatesApi<'a> {
     ///   "name": "Updated template name",
     ///   "document_name": "service-agreement.pdf",
     ///   "message": null,
-    ///   "status": "ready",
+    ///   "status": "Ready", "team_id": null,
     ///   "pages": [],
     ///   "roles": [],
     ///   "tags": [],
@@ -866,7 +932,7 @@ impl<'a> TemplatesApi<'a> {
     /// Optional header: `Idempotency-Key: unique-document-key`.
     ///
     /// ```json
-    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true}],"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
+    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true,"sign_as":"Witness"}],"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
     /// ```
     ///
     /// # Response payload
@@ -889,7 +955,7 @@ impl<'a> TemplatesApi<'a> {
         if let Some(team_id) = &options.team_id {
             payload["team_id"] = serde_json::json!(team_id);
         }
-        super::assignments::apply_embedded(&mut payload, "role_id", &options.embedded_role_ids)?;
+        options.apply(body, &mut payload, &options.embedded_role_ids)?;
         let path = self.http.path(&[
             "accounts",
             self.account_id.as_str(),
@@ -942,6 +1008,28 @@ impl<'a> TemplatesApi<'a> {
         template_id: S,
         body: &EstimateTemplateCostBody,
     ) -> Result<CostEstimate> {
+        self.estimate_cost_with_options(template_id, body, &TemplateDocumentOptions::default())
+            .await
+    }
+
+    /// Check role capacities while estimating a template document.
+    /// `POST /accounts/{account_id}/templates/{template_id}/documents/estimate-cost`.
+    /// Contacts, embedded flags, team and spending controls are omitted.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"signers":[{"role_id":"role_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"documents":1,"credits":0,"needs_extra_document":false,"extra_document_cost":0,"total_credits":0,"breakdown":[],"document_balance":80,"credit_balance":0,"has_sufficient_resources":true,"blocking_reason":null,"message":null}}
+    /// ```
+    pub async fn estimate_cost_with_options(
+        &self,
+        template_id: impl AsRef<str>,
+        body: &EstimateTemplateCostBody,
+        options: &TemplateDocumentOptions,
+    ) -> Result<CostEstimate> {
         let path = self.http.path(&[
             "accounts",
             self.account_id.as_str(),
@@ -950,7 +1038,8 @@ impl<'a> TemplatesApi<'a> {
             "documents",
             "estimate-cost",
         ])?;
-        let payload = EstimateTemplatePayload::from(body);
+        let mut payload = serde_json::to_value(EstimateTemplatePayload::from(body))?;
+        options.apply(body, &mut payload, &[])?;
         let req = self.http.request(Method::POST, &path)?.json(&payload);
         self.http.send_envelope(req).await
     }

@@ -69,6 +69,10 @@ pub struct Document {
     /// Whether this signer's access code is closed, on signer-facing reads.
     #[serde(default)]
     pub is_signer_access_closed: Option<bool>,
+    /// Present on an open signing page with `expand=require_scroll_to_end`.
+    /// If true, wait for the signer to scroll to the end before signing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_scroll_to_end: Option<bool>,
     /// Certified-copy delivery availability on signer-facing reads.
     #[serde(default)]
     pub certified_copy: Option<CertifiedCopyAvailability>,
@@ -113,6 +117,7 @@ impl fmt::Debug for Document {
             .field("verification_url", &self.verification_url)
             .field("envelope_id", &self.envelope_id)
             .field("envelope", &self.envelope)
+            .field("require_scroll_to_end", &self.require_scroll_to_end)
             .field("is_signer_access_closed", &self.is_signer_access_closed)
             .field("certified_copy", &self.certified_copy)
             .field("has_contract", &self.has_contract)

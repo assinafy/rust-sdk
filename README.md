@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.15"
+assinafy = "3.16"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -72,7 +72,7 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 
 1. Crie ou reutilize signatários com `signers(account).create(...)`; informe o contato do canal escolhido e `government_id` quando necessário.
 2. Envie PDF, DOC, DOCX ou ODT (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
-3. Consulte `documents().get(...)` com prazo máximo até `metadata_ready`; persista IDs para retomar recursos existentes.
+3. Salve os IDs e consulte `documents().get(...)` com prazo limite. Para uploads, aguarde `metadata_ready`. No envio por template, a API cria a solicitação de assinatura em segundo plano. Pule as etapas 4 e 5, aguarde `pending_signature` e interrompa o fluxo se receber `failed`.
 4. Adicione tags por **nome**, posicione campos e chame `assignments().estimate_cost(...)`.
 5. Crie assignment `Virtual` ou `Collect`. Não repita criação de documento ou assignment após resposta incerta.
 6. A API envia os convites. A URL de email abre uma página para pedir o reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do signatário, confirme os dados na assinatura virtual com `confirm_data_only(...)`, registre o aceite dos termos com `accept_terms_with_result()`, conclua a verificação exigida e assine. Para assinatura virtual use `sign(document_id, assignment_id, [])`.
@@ -89,6 +89,12 @@ Pares permitidos de verificação/notificação:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` ou `Whatsapp` | Captura hospedada de documento/face com consentimento explícito. |
 
 Use exatamente um canal de notificação. Verificação/notificação ausente usa padrão ou é inferida pela API. `DigitalCertificate` é rejeitado localmente em `Collect`; papéis de certificado em templates não podem ter campos posicionados do signatário. Estime antes da criação porque planos e preços variam.
+
+### Qualificações e rolagem
+
+Inclua o contato uma única vez no corpo da solicitação. Para assinar em duas qualificações, use `AssignmentCreateOptions::default().sign_in_two_capacities(id, SignerCapacity::Party, SignerCapacity::Witness, [])`. Em `Collect`, substitua `[]` por uma qualificação por campo desse contato, na ordem das entradas e dos campos. Use ambas as qualificações. Passe as mesmas opções na estimativa e no envio. Um convite e uma verificação cobrem as duas linhas do certificado.
+
+Para exigir a rolagem até o fim, defina `.require_scroll_to_end(true)` nas opções de criação ou agendamento. O cliente do signatário consulta `signable_document_with_expand(None, Some("require_scroll_to_end"), None)`. Quando exigido, aguarde o signatário rolar até o fim e use `sign_after_scroll(document_id, assignment_id, items)` ou `sign_multiple_after_scroll(&batch)` após a rolagem de todos os documentos exigidos. A página declara a rolagem. Nunca envie essa declaração automaticamente ao receber `ScrollToEndRequired`.
 
 ### Campos para coleta
 
@@ -108,7 +114,7 @@ A conclusão A1/A3 exige o certificado do próprio signatário e a extensão Web
 
 ## Templates, contratos e webhooks
 
-A criação por template aceita IDs existentes ou contatos inline com `TemplateDocumentSigner::from_email(role, email, name)`. `estimate_cost` projeta apenas campos de preço. CRUD e download de página de templates continuam disponíveis pelos métodos de compatibilidade.
+A criação por template aceita IDs existentes ou contatos inline com `TemplateDocumentSigner::from_email(role, email, name)`. `estimate_cost` projeta apenas campos de preço. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` com `estimate_cost_with_options` e `create_document_with_options`. CRUD e download de página de templates continuam disponíveis pelos métodos de compatibilidade.
 
 `contracts(account)` cobre listar, ler/atualizar, família relacionada, renovar e encerrar. Campos anuláveis diferenciam omitido/valor/JSON `null`; envie o último `updated_at` para concorrência otimista. Valores do contrato devem ser finitos; use `clear_value()` para enviar null. Configure ao menos um campo na atualização. Nunca repita writes automaticamente; o acesso depende das permissões e da disponibilidade da assinatura da conta.
 
@@ -117,6 +123,8 @@ Para webhooks assinados, crie endpoint com `signing_enabled(true)`, criptografe 
 ## Envelopes, assinatura incorporada e notificações
 
 Use `envelopes(account)` para estimar e enviar até 20 documentos preparados em um convite por signatário, depois ler, renomear, cancelar, adicionar/remover documentos, reenviar lembretes, consultar atividades ou baixar o ZIP. Cada documento indica seus signatários e campos virtual/collect. Certificado e biometria continuam disponíveis. Persista IDs e use `Idempotency-Key` da criação ao retomar a mesma requisição.
+
+Para definir uma qualificação em todo o envelope, monte `let request = envelopes.create(body).sign_as(id, capacity);` e consulte `request.estimate_cost().await?`. Em seguida, use `request.send()` ou `request.schedule(send_at)`. A chave de idempotência vale apenas para o envio imediato.
 
 Opções de criação de assignment/template e corpos de envelope aceitam `max_total_credits`; a recusa `CreditCeilingExceeded` não cria nem cobra nada. Criação por template e de envelope aceita chave de idempotência.
 
@@ -134,7 +142,11 @@ Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` para lembretes
 
 ## Equipes, identidade da conta e idioma
 
-Em planos com Equipes, `teams(account)` lista, cria (`TeamBody::new(nome)`, visibilidade `team` ou `sender`), altera e exclui equipes, adiciona ou remove membros e move tudo o que uma equipe guarda com `move_contents(team, destino)`; `None` envia `null` e deixa o conteúdo visível a toda a conta. `delete` responde `409` enquanto a equipe guarda documentos; `delete_moving_contents` move antes de excluir. Arquive um documento novo com `UploadDocumentRequest::team_id` ou `TemplateDocumentOptions::team_id`, e mova documentos ou envelopes existentes com `documents().move_to_team` e `envelopes(account).move_to_team`. Proprietários consultam e ajustam o alcance da chave de API e das concessões OAuth de cada membro com `member_credentials` e `set_member_credentials`; aplicativos OAuth usam `teams:read`/`teams:write` e nunca alteram credenciais. Sem o recurso no plano, a API responde `403 PlanRestricted`.
+Em planos com Equipes, `teams(account)` lista, cria (`TeamBody::new(nome)`, visibilidade `team` ou `sender`), altera e exclui equipes, adiciona ou remove membros e move tudo o que uma equipe guarda com `move_contents(team, destino)`; `None` envia `null` e deixa o conteúdo visível a toda a conta. `delete` responde `409` enquanto a equipe guarda documentos, envelopes ou templates; `delete_moving_contents` move antes de excluir. Arquive um documento novo com `UploadDocumentRequest::team_id` ou `TemplateDocumentOptions::team_id`, e mova documentos ou envelopes existentes com `documents().move_to_team` e `envelopes(account).move_to_team`. Proprietários consultam e ajustam o alcance da chave de API e das concessões OAuth de cada membro com `member_credentials` e `set_member_credentials`; aplicativos OAuth usam `teams:read`/`teams:write` e nunca alteram credenciais. Sem o recurso no plano, a API responde `403 PlanRestricted`.
+
+Use `templates(account).move_to_team(template_id, Some(team_id))` com `templates:write`. Todos os membros da equipe veem o template. Novos documentos herdam a equipe do template. Os anteriores permanecem onde estavam. Apenas proprietários podem passar `None` para liberar o template para toda a conta.
+
+Proprietários podem consultar `Account::require_mfa` e exigir autenticação em dois fatores no painel com `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. O proprietário precisa ativá-la primeiro no próprio perfil. Membros sem o segundo fator precisam ativá-lo para recuperar o acesso. Chaves de API e tokens OAuth de terceiros continuam funcionando.
 
 O proprietário lê e salva a identidade da conta (CPF/CNPJ, nome, endereço e contato) com `account(id).identity()` e `update_identity(...)`; o primeiro envio exige nome, documento, telefone, email e endereço. O signatário escolhe o idioma da página e dos emails com `signer_self().set_language("en")`.
 

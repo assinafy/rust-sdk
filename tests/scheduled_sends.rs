@@ -65,7 +65,7 @@ async fn capacities_are_applied_to_the_correct_signer_without_changing_default_p
             "POST",
             "/v1/documents/document/assignments/estimate-cost"
         ),
-        json!({"method":"virtual","signers":[{},{"sign_as":"Witness"}]})
+        json!({"method":"virtual","signers":[{"embedded":true},{"sign_as":"Witness"}]})
     );
     assert_eq!(
         serde_json::to_value(body()).unwrap(),
@@ -425,4 +425,134 @@ fn scheduled_send_models_preserve_new_states_and_nullable_fields() {
         ScheduledSendStatus::Unknown("paused".into())
     );
     assert_eq!(serde_json::to_value(decoded).unwrap(), data);
+}
+
+#[tokio::test]
+async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
+    use SignerCapacity::{Sign, Witness};
+    let body = CreateAssignmentBody::new(AssignmentMethod::Collect, ["a", "b"]).entries(vec![
+        AssignmentEntry::new(
+            "p1",
+            vec![
+                AssignmentField::new("a", "field"),
+                AssignmentField::new("b", "field"),
+            ],
+        ),
+        AssignmentEntry::new("p2", vec![AssignmentField::new("a", "field")]),
+    ]);
+    let options = AssignmentCreateOptions::default()
+        .sign_in_two_capacities("a", Sign, Witness, [Witness, Sign])
+        .embedded_signer("a")
+        .sign_as("b", Witness)
+        .require_scroll_to_end(true);
+    for (operation, response) in [
+        (
+            "estimate",
+            json!({"total_credits":0,"has_sufficient_resources":true}),
+        ),
+        ("create", json!({"id":"assignment"})),
+        ("schedule", scheduled("assignment", "pending")),
+    ] {
+        let (client, server) = mock(response);
+        let client = client.with_auth(Auth::ApiKey("sentinel-key".into()));
+        let api = client.assignments();
+        match operation {
+            "estimate" => {
+                api.estimate_cost_with_options("doc", &body, &options)
+                    .await
+                    .unwrap();
+            }
+            "create" => {
+                api.create_with_options("doc", &body, &options)
+                    .await
+                    .unwrap();
+            }
+            _ => {
+                api.schedule("doc", &body, &options, 1_800_000_000_i64)
+                    .await
+                    .unwrap();
+            }
+        }
+        let payload = server.join().unwrap().body;
+        assert_eq!(
+            payload["signers"][0],
+            json!({"id":"a","embedded":true,"sign_as":"Sign"})
+        );
+        assert_eq!(
+            payload["signers"][1],
+            json!({"id":"a","embedded":true,"sign_as":"Witness"})
+        );
+        assert_eq!(payload["signers"][2]["sign_as"], "Witness");
+        assert_eq!(payload["entries"][0]["fields"][0]["sign_as"], "Witness");
+        assert!(payload["entries"][0]["fields"][1].get("sign_as").is_none());
+        assert_eq!(payload["entries"][1]["fields"][0]["sign_as"], "Sign");
+        assert_eq!(
+            payload.get("require_scroll_to_end"),
+            (operation != "estimate").then_some(&json!(true))
+        );
+    }
+    let client = validation_client();
+    for fields in [
+        vec![Sign],
+        vec![Sign, Sign],
+        vec![Sign, Witness, Witness],
+        vec![Sign, SignerCapacity::Party],
+    ] {
+        let opts =
+            AssignmentCreateOptions::default().sign_in_two_capacities("a", Sign, Witness, fields);
+        assert!(matches!(
+            client
+                .assignments()
+                .estimate_cost_with_options("doc", &body, &opts)
+                .await,
+            Err(Error::Validation(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn envelope_capacities_reach_estimates_creation_and_schedules() {
+    for (operation, response) in [
+        (
+            "estimate",
+            json!({"total_credits":0,"has_sufficient_resources":true}),
+        ),
+        (
+            "create",
+            json!({"id":"env","name":"Agreement","created_at":"2026-12-01T12:00:00Z","documents":[]}),
+        ),
+        ("schedule", scheduled("envelope", "pending")),
+    ] {
+        let (client, server) = mock(response);
+        let client = client.with_auth(Auth::ApiKey("sentinel-key".into()));
+        let api = client.envelopes("acc");
+        let body = CreateEnvelopeBody::new(
+            "Agreement",
+            vec![EnvelopeSignerConfig::new("a")],
+            vec![EnvelopeDocumentBody::new("doc", ["a"])],
+        )
+        .max_total_credits(1.0);
+        let req = api
+            .create(body)
+            .sign_as("a", SignerCapacity::Witness)
+            .reminder(ReminderFrequency::Weekly);
+        match operation {
+            "estimate" => {
+                req.estimate_cost().await.unwrap();
+            }
+            "create" => {
+                req.send().await.unwrap();
+            }
+            _ => {
+                req.schedule(1_800_000_000_i64).await.unwrap();
+            }
+        }
+        let payload = server.join().unwrap().body;
+        assert_eq!(payload["signers"], json!([{"id":"a","sign_as":"Witness"}]));
+        assert_eq!(payload["reminder"], "weekly");
+        assert_eq!(
+            payload.get("max_total_credits").is_some(),
+            operation != "estimate"
+        );
+    }
 }

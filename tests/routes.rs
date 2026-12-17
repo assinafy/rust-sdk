@@ -280,6 +280,7 @@ async fn signer_self_routes_send_only_the_access_code() {
         .unwrap();
     let request = server.join().unwrap();
     check_signer(&request, "PUT", "/v1/signers/documents/sign-multiple");
+    assert!(query(&request, "scrolled_to_end").is_empty());
     assert_eq!(request.body, json!({"document_ids":["a","b"]}));
 
     let (client, server) = mock(json!([]));
@@ -625,4 +626,92 @@ async fn expanded_tag_counts_distinguish_zero_from_absent() {
     assert_eq!(tag.templates_count, Some(2));
     assert_eq!(tag.default_for_templates_count, Some(1));
     assert_eq!(page.data[1].documents_count, None);
+}
+
+#[tokio::test]
+async fn signer_scroll_declarations_are_explicit_and_never_accepted_for_workspace_clients() {
+    let mut page = document();
+    page["require_scroll_to_end"] = json!(true);
+    let (client, server) = mock(page);
+    let page = signer(&client)
+        .signer_self()
+        .signable_document_with_expand(
+            None,
+            Some("envelope,require_scroll_to_end"),
+            Some("document"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.require_scroll_to_end, Some(true));
+    let request = server.join().unwrap();
+    check_signer(&request, "GET", "/v1/sign");
+    assert_eq!(
+        query(&request, "expand"),
+        ["envelope,require_scroll_to_end"]
+    );
+    assert_eq!(query(&request, "document_id"), ["document"]);
+    assert!(query(&request, "has_accepted_terms").is_empty());
+
+    let (client, server) = mock(json!({"id":"assignment"}));
+    signer(&client)
+        .signer_self()
+        .sign_after_scroll("doc", "assignment", [])
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(&request, "POST", "/v1/documents/doc/assignments/assignment");
+    assert_eq!(query(&request, "scrolled_to_end"), ["true"]);
+    assert_eq!(request.body, json!([]));
+
+    let batch = SignMultipleDocumentsBody::new(["a", "b"]);
+    let (client, server) = mock(json!([]));
+    signer(&client)
+        .signer_self()
+        .sign_multiple_after_scroll(&batch)
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check_signer(&request, "PUT", "/v1/signers/documents/sign-multiple");
+    assert_eq!(query(&request, "scrolled_to_end"), ["true"]);
+    assert_eq!(request.body, json!({"document_ids":["a","b"]}));
+    let client = api_key(&validation_client());
+    assert!(matches!(
+        client
+            .signer_self()
+            .sign_after_scroll("doc", "assignment", [])
+            .await,
+        Err(Error::Config(_))
+    ));
+    assert!(matches!(
+        client
+            .signer_self()
+            .sign_multiple_after_scroll(&batch)
+            .await,
+        Err(Error::Config(_))
+    ));
+}
+
+#[tokio::test]
+async fn workspace_mfa_distinguishes_false_from_an_omitted_update() {
+    use assinafy::resources::UpdateAccountBody;
+    for policy in [None, Some(true), Some(false)] {
+        let (client, server) =
+            mock(json!({"id":"acc","name":"Example Workspace","require_mfa":policy}));
+        let client = api_key(&client);
+        let account = client.account("acc");
+        let body = UpdateAccountBody::new().name("Example Workspace");
+        let mut expected = json!({"name":"Example Workspace"});
+        let saved = match policy {
+            Some(required) => {
+                expected["require_mfa"] = json!(required);
+                account.update_with_mfa(&body, required).await
+            }
+            None => account.update(&body).await,
+        }
+        .unwrap();
+        assert_eq!(saved.require_mfa, policy);
+        let request = server.join().unwrap();
+        check(&request, "PUT", "/v1/accounts/acc");
+        assert_eq!(request.body, expected);
+    }
 }

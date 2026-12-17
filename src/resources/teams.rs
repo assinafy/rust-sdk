@@ -185,8 +185,8 @@ impl<'a> TeamsApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Delete an empty team (owners only). A team that still holds documents
-    /// or envelopes answers `409`; use [`TeamsApi::delete_moving_contents`].
+    /// Delete an empty team (owners only). A team that still holds documents,
+    /// envelopes or templates answers `409`; use [`TeamsApi::delete_moving_contents`].
     ///
     /// `DELETE /accounts/{account_id}/teams/{team_id}`.
     ///
@@ -310,7 +310,7 @@ impl<'a> TeamsApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Refile every document and envelope of a team (owners only). `Some(id)`
+    /// Refile every document, envelope and template of a team (owners only). `Some(id)`
     /// moves them under another team; `None` sends JSON `null`, filing them
     /// under no team, where the whole workspace sees them.
     ///
@@ -325,7 +325,7 @@ impl<'a> TeamsApi<'a> {
     /// # Response payload
     ///
     /// ```json
-    /// {"status": 200, "message": "", "data": {"documents": 12, "envelopes": 2}}
+    /// {"status": 200, "message": "", "data": {"documents": 12, "envelopes": 2, "templates": 3}}
     /// ```
     pub async fn move_contents(
         &self,

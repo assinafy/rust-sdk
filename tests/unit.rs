@@ -870,7 +870,7 @@ fn self_user_decodes_live_users_self_shape() {
         "is_email_verified":true,"has_accepted_terms":true,"is_password_set":true,"is_mfa_enabled":true,
         "created_at":"2026-05-12T18:05:11Z","to_be_deleted_at":null},
         "accounts":[{"id":"acc_1234567890abcdef12345678","name":"Example Workspace","roles":["owner"],
-        "resource":"account","primary_color":"112233","secondary_color":"aabbcc","notification_sender_type":"Account",
+        "resource":"account","require_mfa":false,"primary_color":"112233","secondary_color":"aabbcc","notification_sender_type":"Account",
         "is_delete_allowed":true,"created_at":"2026-05-12T18:05:11Z"}]}"#;
     let me: SelfUser = serde_json::from_str(live).unwrap();
     assert_eq!(me.user.email, "user@example.invalid");
@@ -879,6 +879,7 @@ fn self_user_decodes_live_users_self_shape() {
     assert_eq!(me.accounts[0].roles, vec!["owner"]);
     assert_eq!(me.user.is_mfa_enabled, Some(true));
     let acc: assinafy::models::Account = me.accounts[0].clone().into();
+    assert_eq!(acc.require_mfa, Some(false));
     assert_eq!(acc.primary_color.as_deref(), Some("112233"));
     assert_eq!(acc.secondary_color.as_deref(), Some("aabbcc"));
     assert_eq!(acc.resource.as_deref(), Some("account"));

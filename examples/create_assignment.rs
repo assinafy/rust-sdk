@@ -27,12 +27,11 @@ async fn main() -> assinafy::Result<()> {
     let assignment = client.assignments().create(&document_id, &body).await?;
 
     println!("assignment {} created", assignment.id);
-    println!(
-        "{} private signing links issued",
-        assignment.signing_urls.len()
-    );
-    for signing_url in &assignment.signing_urls {
-        println!("  signer {}", signing_url.signer_id);
-    }
+    let links = assignment
+        .signing_urls
+        .iter()
+        .filter(|entry| !entry.url.is_empty())
+        .count();
+    println!("{links} invitation links available");
     Ok(())
 }

@@ -312,6 +312,37 @@ impl<'a> AccountApi<'a> {
         self.http.send_envelope(req).await
     }
 
+    /// Update the workspace login policy and any supplied profile fields.
+    /// `PUT /accounts/{account_id}`. Only owners can change this policy.
+    /// Enabling it requires the owner to have two-factor authentication
+    /// enabled already (`409 OwnerMfaRequired`). Members without it lose
+    /// dashboard access until they enable it. API keys and third-party OAuth
+    /// tokens are unaffected. Use [`Self::update`] to leave the policy alone.
+    ///
+    /// # Request payload
+    /// Pass [`UpdateAccountBody::new()`] to change only the policy.
+    /// ```json
+    /// {"require_mfa":true}
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"account","id":"acc_1234567890abcdef12345678","name":"Example Workspace","require_mfa":true,"primary_color":null,"secondary_color":null,"notification_sender_type":"User","limits":{"webhook_endpoints":1},"created_at":"2026-05-12T18:05:11Z"}}
+    /// ```
+    pub async fn update_with_mfa(
+        &self,
+        body: &UpdateAccountBody,
+        require_mfa: bool,
+    ) -> Result<Account> {
+        let path = self.http.path(&["accounts", &self.account_id])?;
+        let mut payload = serde_json::to_value(body)?;
+        payload["require_mfa"] = serde_json::json!(require_mfa);
+        let req = self
+            .http
+            .request_workspace(Method::PUT, &path)?
+            .json(&payload);
+        self.http.send_envelope(req).await
+    }
+
     /// Delete this account.
     ///
     /// `DELETE /accounts/{account_id}`. By default this fails with `400` when

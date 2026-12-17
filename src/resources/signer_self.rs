@@ -841,6 +841,31 @@ impl<'a> SignerSelfApi<'a> {
             .await
     }
 
+    /// Sign only after the signer has scrolled to the end of this document.
+    /// The API records this declaration on documents requiring it. Pass `[]`
+    /// for virtual signing or typed collect items as in [`Self::sign_with_values`].
+    ///
+    /// `POST /documents/{document_id}/assignments/{assignment_id}?scrolled_to_end=true`.
+    ///
+    /// # Request payload
+    /// ```json
+    /// [{"itemId":"item_1","fieldId":"field_1","pageId":"page_1","value":true}]
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"id":"assignment_1","method":"collect","items":[{"id":"item_1","completed":true,"value":true}]}}
+    /// ```
+    pub async fn sign_after_scroll(
+        &self,
+        document_id: impl AsRef<str>,
+        assignment_id: impl AsRef<str>,
+        items: impl IntoIterator<Item = SignDocumentItem<SignValue>>,
+    ) -> Result<serde_json::Value> {
+        super::AssignmentsApi::new(self.http)
+            .send_items(document_id, assignment_id, items, true)
+            .await
+    }
+
     /// Decline one assignment.
     ///
     /// `PUT /documents/{document_id}/assignments/{assignment_id}/reject`. Forwards to
@@ -1101,10 +1126,33 @@ impl<'a> SignerSelfApi<'a> {
     /// }
     /// ```
     pub async fn sign_multiple(&self, body: &SignMultipleDocumentsBody) -> Result<()> {
-        let req = self
+        self.send_multiple(body, false).await
+    }
+
+    /// Sign virtual documents after the signer has scrolled to the end of
+    /// every document requiring it. The declaration applies to the whole batch.
+    /// `PUT /signers/documents/sign-multiple?scrolled_to_end=true`.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"document_ids":["document_1","document_2"]}
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":[]}
+    /// ```
+    pub async fn sign_multiple_after_scroll(&self, body: &SignMultipleDocumentsBody) -> Result<()> {
+        self.send_multiple(body, true).await
+    }
+
+    async fn send_multiple(&self, body: &SignMultipleDocumentsBody, scrolled: bool) -> Result<()> {
+        let mut req = self
             .http
             .request_signer(Method::PUT, "signers/documents/sign-multiple")?
             .json(body);
+        if scrolled {
+            req = req.query(&[("scrolled_to_end", true)]);
+        }
         self.http.send_no_content(req).await
     }
 
@@ -1362,12 +1410,39 @@ impl SignerSelfApi<'_> {
         expand_envelope: bool,
         document_id: Option<&str>,
     ) -> Result<Document> {
+        self.signable_document_with_expand(
+            has_accepted_terms,
+            expand_envelope.then_some("envelope"),
+            document_id,
+        )
+        .await
+    }
+
+    /// Read signing requirements with `GET /sign`. Expand `require_scroll_to_end`,
+    /// `envelope` or both. Closed codes omit the scrolling requirement.
+    /// Only pass `Some(true)` for terms the signer actually accepted.
+    ///
+    /// # Request payload
+    /// Optional query parameters, no request body.
+    /// ```json
+    /// {"expand":"envelope,require_scroll_to_end","document_id":"document_1"}
+    /// ```
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"id":"document_1","name":"Agreement.pdf","status":"pending_signature","envelope":{"id":"envelope_1","name":"Agreement"},"is_signer_access_closed":false,"current_signer":{"id":"signer_1","completed":false},"require_scroll_to_end":true}}
+    /// ```
+    pub async fn signable_document_with_expand(
+        &self,
+        has_accepted_terms: Option<bool>,
+        expand: Option<&str>,
+        document_id: Option<&str>,
+    ) -> Result<Document> {
         let mut req = self.http.request_signer(Method::GET, "sign")?;
         if let Some(accepted) = has_accepted_terms {
             req = req.query(&[("has_accepted_terms", accepted)]);
         }
-        if expand_envelope {
-            req = req.query(&[("expand", "envelope")]);
+        if let Some(expand) = expand {
+            req = req.query(&[("expand", expand)]);
         }
         if let Some(id) = document_id {
             if id.trim().is_empty() {

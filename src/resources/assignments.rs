@@ -119,6 +119,9 @@ pub struct AssignmentCreateOptions {
     pub embedded_signer_ids: Vec<String>,
     /// Capacities keyed by signer ID; omitted signers use plain signing.
     pub signer_capacities: BTreeMap<String, SignerCapacity>,
+    second_capacities: BTreeMap<String, (SignerCapacity, Vec<SignerCapacity>)>,
+    /// Require each signer to scroll to the end before signing.
+    pub require_scroll_to_end: Option<bool>,
     /// Automatic email reminder cadence for assignment creation or scheduling.
     pub reminder: Option<ReminderFrequency>,
 }
@@ -143,7 +146,33 @@ impl AssignmentCreateOptions {
     /// Designate a signer's capacity on the certificate page.
     /// Replaces any previous capacity configured for this signer.
     pub fn sign_as(mut self, id: impl Into<String>, capacity: SignerCapacity) -> Self {
-        self.signer_capacities.insert(id.into(), capacity);
+        let id = id.into();
+        self.second_capacities.remove(&id);
+        self.signer_capacities.insert(id, capacity);
+        self
+    }
+
+    /// List this signer once in the body. The API invites, verifies and charges
+    /// them once for two distinct capacities. For virtual signing pass `[]`.
+    /// For collect, supply a capacity for each of their fields in entry order,
+    /// using both capacities at least once.
+    pub fn sign_in_two_capacities(
+        mut self,
+        id: impl Into<String>,
+        first: SignerCapacity,
+        second: SignerCapacity,
+        fields: impl IntoIterator<Item = SignerCapacity>,
+    ) -> Self {
+        let id = id.into();
+        self.signer_capacities.insert(id.clone(), first);
+        self.second_capacities
+            .insert(id, (second, fields.into_iter().collect()));
+        self
+    }
+
+    /// Ask the signing page to require scrolling on creation or scheduling.
+    pub fn require_scroll_to_end(mut self, required: bool) -> Self {
+        self.require_scroll_to_end = Some(required);
         self
     }
 
@@ -362,27 +391,11 @@ fn assignment_payload(
     if let Some(reminder) = options.reminder {
         payload["reminder"] = serde_json::to_value(reminder)?;
     }
-    apply_embedded(&mut payload, "id", &options.embedded_signer_ids)?;
-    apply_signer_capacities(&mut payload, body, options)?;
-    Ok(payload)
-}
-
-pub(super) fn apply_embedded(
-    payload: &mut serde_json::Value,
-    key: &str,
-    ids: &[String],
-) -> Result<()> {
-    for id in ids {
-        let signer = payload["signers"]
-            .as_array_mut()
-            .and_then(|signers| signers.iter_mut().find(|s| s[key].as_str() == Some(id)))
-            .ok_or_else(|| {
-                Error::Validation(format!("embedded {key} must be present in signers"))
-            })?;
-        validate_embedded(signer["verification_method"].as_str())?;
-        signer["embedded"] = serde_json::json!(true);
+    if let Some(required) = options.require_scroll_to_end {
+        payload["require_scroll_to_end"] = serde_json::json!(required);
     }
-    Ok(())
+    apply_assignment_signers(&mut payload, body, options)?;
+    Ok(payload)
 }
 
 pub(super) fn validate_embedded(verification: Option<&str>) -> Result<()> {
@@ -413,20 +426,98 @@ pub(super) fn validate_notification(
     Ok(())
 }
 
-fn apply_signer_capacities(
+pub(super) fn apply_signer_options<'a>(
+    payload: &mut serde_json::Value,
+    ids: impl Iterator<Item = &'a str> + Clone,
+    capacities: &BTreeMap<String, SignerCapacity>,
+    embedded: &[String],
+) -> Result<()> {
+    let index = |id: &str| {
+        let mut matches = ids.clone().enumerate().filter(|(_, key)| *key == id);
+        match (matches.next(), matches.next()) {
+            (Some((i, _)), None) if !id.trim().is_empty() => Ok(i),
+            _ => Err(Error::Validation(
+                "signer option requires exactly one matching signer or role ID".into(),
+            )),
+        }
+    };
+    for id in embedded {
+        let signer = &mut payload["signers"][index(id)?];
+        validate_embedded(signer["verification_method"].as_str())?;
+        signer["embedded"] = serde_json::json!(true);
+    }
+    for (id, capacity) in capacities {
+        payload["signers"][index(id)?]["sign_as"] = serde_json::to_value(capacity)?;
+    }
+    Ok(())
+}
+
+fn apply_assignment_signers(
     payload: &mut serde_json::Value,
     body: &CreateAssignmentBody,
     options: &AssignmentCreateOptions,
 ) -> Result<()> {
-    for (id, capacity) in &options.signer_capacities {
-        let index = body
-            .signers
-            .as_deref()
-            .unwrap_or_default()
+    let signers = body.signers.as_deref().unwrap_or_default();
+    apply_signer_options(
+        payload,
+        signers.iter().map(|s| s.id.as_str()),
+        &options.signer_capacities,
+        &options.embedded_signer_ids,
+    )?;
+    if options.second_capacities.is_empty() {
+        return Ok(());
+    }
+    // Insert backwards so that original signer indices remain valid.
+    for (index, signer) in signers.iter().enumerate().rev() {
+        let Some((second, fields)) = options.second_capacities.get(&signer.id) else {
+            continue;
+        };
+        let first = &payload["signers"][index]["sign_as"];
+        let second = serde_json::to_value(second)?;
+        if first.is_null() || first == &second {
+            return Err(Error::Validation(
+                "two distinct signing capacities are required".into(),
+            ));
+        }
+        let capacities = fields
             .iter()
-            .position(|signer| &signer.id == id)
-            .ok_or_else(|| Error::Validation("sign_as signer must be present in signers".into()))?;
-        payload["signers"][index]["sign_as"] = serde_json::to_value(capacity)?;
+            .map(serde_json::to_value)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if body.method == AssignmentMethod::Collect
+            && (!capacities.contains(first) || !capacities.contains(&second))
+        {
+            return Err(Error::Validation(
+                "each capacity needs a collect field".into(),
+            ));
+        }
+        if capacities.iter().any(|c| c != first && c != &second) {
+            return Err(Error::Validation(
+                "field capacity must match the signer".into(),
+            ));
+        }
+        let mut capacities = capacities.into_iter();
+        if body.method == AssignmentMethod::Collect {
+            for (page, entry) in body.entries.iter().enumerate() {
+                for (i, field) in entry.fields.iter().enumerate() {
+                    if field.signer_id == signer.id {
+                        payload["entries"][page]["fields"][i]["sign_as"] = capacities
+                            .next()
+                            .ok_or_else(|| Error::Validation("missing field capacity".into()))?;
+                    }
+                }
+            }
+        }
+        if capacities.next().is_some() {
+            return Err(Error::Validation("unexpected field capacity".into()));
+        }
+        // Estimates need the shared ID so that both entries are priced once.
+        let rows = payload["signers"]
+            .as_array_mut()
+            .ok_or_else(|| Error::Validation("missing signers".into()))?;
+        rows[index]["id"] = serde_json::json!(signer.id);
+        let mut other = rows[index].clone();
+        other["sign_as"] = second;
+        rows.insert(index + 1, other);
     }
     Ok(())
 }
@@ -535,11 +626,13 @@ impl AssignmentField {
 ///
 /// Kept as an alias for source compatibility. Before sending, the SDK projects
 /// it onto the endpoint's documented pricing fields (`method`, signer methods,
-/// and `entries`), so signer IDs and create-only metadata are never emitted.
+/// and `entries`). Only contacts signing in two capacities need IDs for pricing.
 pub type EstimateAssignmentCostBody = CreateAssignmentBody;
 
 #[derive(Serialize)]
 struct EstimateAssignmentSignerPayload<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verification_method: Option<&'a VerificationMethod>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -562,16 +655,16 @@ impl<'a> From<&'a EstimateAssignmentCostBody> for EstimateAssignmentPayload<'a> 
                 .iter()
                 .flatten()
                 .map(|signer| EstimateAssignmentSignerPayload {
+                    step: signer.step,
                     verification_method: signer.verification_method.as_ref(),
                     notification_methods: signer.notification_methods.as_ref(),
                 });
-        // A legacy `signer_ids` entry carries no channel of its own, and the estimate schema
-        // permits no `id`, so it prices as one default-Email signer. Dropping these would
-        // under-count the estimate.
+        // Each legacy ID prices as one default Email signer.
         let legacy = body
             .signer_ids
             .iter()
             .map(|_| EstimateAssignmentSignerPayload {
+                step: None,
                 verification_method: None,
                 notification_methods: None,
             });
@@ -787,7 +880,7 @@ impl<'a> AssignmentsApi<'a> {
     /// # Request payload
     ///
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"reminder":"weekly","max_total_credits":1.5}
+    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"require_scroll_to_end":true,"reminder":"weekly","max_total_credits":1.5}
     /// ```
     ///
     /// # Response payload
@@ -847,12 +940,12 @@ impl<'a> AssignmentsApi<'a> {
 
     /// Estimate an assignment with signer capacities
     /// (`POST /documents/{documentId}/assignments/estimate-cost`).
-    /// Capacities are checked by the API but do not affect price. Creation-only
-    /// embedded flags, reminders and credit ceilings are omitted.
+    /// The API checks signing steps and embedded eligibility. A contact signing
+    /// in two capacities is priced once. Reminders and credit ceilings are omitted.
     ///
     /// # Request payload
     /// ```json
-    /// {"method":"virtual","signers":[{"sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
+    /// {"method":"virtual","signers":[{"id":"signer_1","sign_as":"Party"},{"id":"signer_1","sign_as":"Witness"}]}
     /// ```
     ///
     /// # Response payload
@@ -880,7 +973,7 @@ impl<'a> AssignmentsApi<'a> {
             ));
         }
         let mut payload = serde_json::to_value(payload)?;
-        apply_signer_capacities(&mut payload, body, options)?;
+        apply_assignment_signers(&mut payload, body, options)?;
         let req = self.http.request(Method::POST, &path)?.json(&payload);
         self.http.send_envelope(req).await
     }
@@ -1324,7 +1417,8 @@ impl<'a> AssignmentsApi<'a> {
     where
         I: IntoIterator<Item = SignDocumentItem>,
     {
-        self.send_items(document_id, assignment_id, items).await
+        self.send_items(document_id, assignment_id, items, false)
+            .await
     }
 
     /// Submit mixed collect values with the signer's access code.
@@ -1362,14 +1456,16 @@ impl<'a> AssignmentsApi<'a> {
         assignment_id: impl AsRef<str>,
         items: impl IntoIterator<Item = SignDocumentItem<SignValue>>,
     ) -> Result<serde_json::Value> {
-        self.send_items(document_id, assignment_id, items).await
+        self.send_items(document_id, assignment_id, items, false)
+            .await
     }
 
-    async fn send_items<V: Serialize>(
+    pub(super) async fn send_items<V: Serialize>(
         &self,
         document_id: impl AsRef<str>,
         assignment_id: impl AsRef<str>,
         items: impl IntoIterator<Item = SignDocumentItem<V>>,
+        scrolled: bool,
     ) -> Result<serde_json::Value> {
         let path = self.http.path(&[
             "documents",
@@ -1378,7 +1474,10 @@ impl<'a> AssignmentsApi<'a> {
             assignment_id.as_ref(),
         ])?;
         let items: Vec<_> = items.into_iter().collect();
-        let req = self.http.request_signer(Method::POST, &path)?.json(&items);
+        let mut req = self.http.request_signer(Method::POST, &path)?.json(&items);
+        if scrolled {
+            req = req.query(&[("scrolled_to_end", true)]);
+        }
         self.http.send_envelope(req).await
     }
 

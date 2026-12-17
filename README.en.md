@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.15"
+assinafy = "3.16"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -72,7 +72,7 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 
 1. Create or reuse signers with `signers(account).create(...)`; provide the contact required by the selected channel and `government_id` when needed.
 2. Upload a PDF, DOC, DOCX or ODT file (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
-3. Poll `documents().get(...)` with a deadline until `metadata_ready`; persist IDs so retries resume existing resources.
+3. Persist IDs and poll `documents().get(...)` with a deadline. For uploads, wait for `metadata_ready`. Template sends create the assignment in the background. Skip steps 4–5 for those, wait for `pending_signature`, and stop on `failed`.
 4. Add tags by **name**, place fields, and call `assignments().estimate_cost(...)`.
 5. Create a `Virtual` or `Collect` assignment. Do not repeat document or assignment creation after an uncertain response.
 6. The API sends invitations. An email URL opens a resend page. WhatsApp-only and embedded signers have no link in the response. With the signer’s access code, confirm virtual signer data with `confirm_data_only(...)`, record terms acceptance with `accept_terms_with_result()`, complete the required verification, and sign. For virtual signing use `sign(document_id, assignment_id, [])`.
@@ -89,6 +89,12 @@ Allowed verification/notification pairs:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` or `Whatsapp` | Hosted document/face capture with explicit consent. |
 
 Use exactly one notification channel. Missing verification/notification defaults or is inferred by the API. `DigitalCertificate` is rejected locally on `Collect`; template certificate roles cannot have placed signer fields. Estimate costs before creation because plan gates and pricing vary.
+
+### Signing capacities and scrolling
+
+List a contact once in the assignment body. To sign in two capacities, use `AssignmentCreateOptions::default().sign_in_two_capacities(id, SignerCapacity::Party, SignerCapacity::Witness, [])`. For collect, replace `[]` with one capacity per field belonging to this contact, in page-entry and field order. Use both capacities. Pass the same options to the estimate and send. One invitation and verification cover both certificate rows.
+
+To require scrolling, set `.require_scroll_to_end(true)` on assignment options when creating or scheduling. The signer client reads `signable_document_with_expand(None, Some("require_scroll_to_end"), None)`. When required, wait until the signer reaches the end, then call `sign_after_scroll(document_id, assignment_id, items)` or `sign_multiple_after_scroll(&batch)` once all required documents have been scrolled. This records the signing page’s declaration. Never supply it automatically on `ScrollToEndRequired`.
 
 ### Collect fields
 
@@ -108,7 +114,7 @@ A1/A3 completion requires the signer's own certificate and the Web PKI browser e
 
 ## Templates, contracts, and webhooks
 
-Template document creation accepts existing signer IDs or inline `TemplateDocumentSigner::from_email(role, email, name)` contacts. `estimate_cost` projects only pricing fields. Template CRUD and page download remain available through the compatibility methods.
+Template document creation accepts existing signer IDs or inline `TemplateDocumentSigner::from_email(role, email, name)` contacts. `estimate_cost` projects only pricing fields. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` with `estimate_cost_with_options` and `create_document_with_options`. Template CRUD and page download remain available through the compatibility methods.
 
 `contracts(account)` covers list, get/update, related family, renew, and terminate. Nullable update fields distinguish omitted/value/JSON `null`; pass the last `updated_at` for optimistic concurrency. Contract values must be finite; use `clear_value()` to send null. Set at least one field on an update. Never retry writes automatically; access depends on workspace permissions and subscription availability.
 
@@ -117,6 +123,8 @@ For signed webhooks, create an endpoint with `signing_enabled(true)`, encrypt th
 ## Envelopes, embedded signing, and notifications
 
 Use `envelopes(account)` to estimate and send up to 20 prepared documents in one invitation per signer, then read, rename, cancel, add/remove documents, resend reminders, inspect activity, or download the ZIP. Each document names its signers and virtual/collect fields. Certificate and biometric verification still apply. Persist IDs and use the creation request’s `Idempotency-Key` when resuming the same request.
+
+For a capacity shared across all documents, build `let request = envelopes.create(body).sign_as(id, capacity);` and call `request.estimate_cost().await?`. Then use `request.send()` or `request.schedule(send_at)`. An idempotency key applies only to immediate creation.
 
 Assignment/template creation options and envelope bodies accept `max_total_credits`; a `CreditCeilingExceeded` refusal creates and charges nothing. Template and envelope creation support idempotency keys.
 
@@ -134,7 +142,11 @@ Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` for automatic 
 
 ## Teams, workspace identity, and language
 
-On plans with Teams, `teams(account)` lists, creates (`TeamBody::new(name)`, visibility `team` or `sender`), updates and deletes teams, adds or removes members, and moves everything a team holds with `move_contents(team, destination)`; `None` sends `null`, leaving it visible to the whole workspace. `delete` answers `409` while the team holds documents; `delete_moving_contents` moves them first. File a new document with `UploadDocumentRequest::team_id` or `TemplateDocumentOptions::team_id`, and move existing documents or envelopes with `documents().move_to_team` and `envelopes(account).move_to_team`. Owners read and set each member's API-key and OAuth-grant reach with `member_credentials` and `set_member_credentials`; OAuth apps use `teams:read`/`teams:write` and never change credentials. Without the plan feature the API answers `403 PlanRestricted`.
+On plans with Teams, `teams(account)` lists, creates (`TeamBody::new(name)`, visibility `team` or `sender`), updates and deletes teams, adds or removes members, and moves everything a team holds with `move_contents(team, destination)`; `None` sends `null`, leaving it visible to the whole workspace. `delete` answers `409` while the team holds documents, envelopes or templates; `delete_moving_contents` moves them first. File a new document with `UploadDocumentRequest::team_id` or `TemplateDocumentOptions::team_id`, and move existing documents or envelopes with `documents().move_to_team` and `envelopes(account).move_to_team`. Owners read and set each member's API-key and OAuth-grant reach with `member_credentials` and `set_member_credentials`; OAuth apps use `teams:read`/`teams:write` and never change credentials. Without the plan feature the API answers `403 PlanRestricted`.
+
+Use `templates(account).move_to_team(template_id, Some(team_id))` with `templates:write`. Every team member can see the template. New documents inherit its team. Earlier documents stay in place. Only owners can pass `None` to make the template workspace-wide.
+
+Owners can read `Account::require_mfa` and set the dashboard login policy with `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. Enable two-factor authentication on the owner account first. Members without it must enable it to regain access. API keys and third-party OAuth tokens are unaffected.
 
 The owner reads and saves the workspace identity (CPF/CNPJ, name, address and contact) with `account(id).identity()` and `update_identity(...)`; the first save requires name, taxpayer ID, phone, email and address. A signer chooses the language of the signing page and e-mails with `signer_self().set_language("en")`.
 

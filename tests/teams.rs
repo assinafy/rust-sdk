@@ -121,14 +121,17 @@ async fn members_moves_and_credentials_use_their_routes() {
         "/v1/accounts/acc/teams/team/members/user",
     );
 
-    let (client, server) = mock(json!({"documents":3,"envelopes":1}));
+    let (client, server) = mock(json!({"documents":3,"envelopes":1,"templates":2}));
     let moved = client
         .with_auth(key())
         .teams("acc")
         .move_contents("team", None)
         .await
         .unwrap();
-    assert_eq!((moved.documents, moved.envelopes), (3, 1));
+    assert_eq!(
+        (moved.documents, moved.envelopes, moved.templates),
+        (3, 1, 2)
+    );
     let request = sent(
         server.join().unwrap(),
         "PUT",
@@ -198,7 +201,27 @@ async fn documents_and_envelopes_move_between_teams_with_workspace_credentials()
     );
     assert_eq!(request.body, json!({"team_id":null}));
 
+    for destination in [Some("team"), None] {
+        let (client, server) =
+            mock(json!({"id":"template","name":"Contract","status":"Ready","team_id":destination}));
+        let template = client
+            .with_auth(key())
+            .templates("acc")
+            .move_to_team("template", destination)
+            .await
+            .unwrap();
+        assert_eq!(template.team_id.as_deref(), destination);
+        let request = sent(
+            server.join().unwrap(),
+            "PUT",
+            "/v1/accounts/acc/templates/template/team",
+        );
+        assert_eq!(request.body, json!({"team_id":destination}));
+    }
+
     let signer = validation_client().with_auth(Auth::AccessCode("code".into()));
+    let refused = signer.templates("acc").move_to_team("template", None).await;
+    assert!(matches!(refused, Err(Error::Config(_))));
     let refused = signer.documents().move_to_team("document", None).await;
     assert!(matches!(refused, Err(Error::Config(_))));
     let refused = signer.envelopes("acc").move_to_team("envelope", None).await;
@@ -211,6 +234,11 @@ async fn an_empty_team_id_or_a_nameless_team_is_refused_before_sending() {
     let client = validation_client().with_auth(key());
     let teams = client.teams("acc");
     let refusals = [
+        client
+            .templates("acc")
+            .move_to_team("template", Some(""))
+            .await
+            .err(),
         teams.create(&TeamBody::default()).await.err(),
         teams.create(&TeamBody::new("")).await.err(),
         teams.delete_moving_contents("team", Some("")).await.err(),

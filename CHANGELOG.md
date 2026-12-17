@@ -4,6 +4,25 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.16.0] - 2026-12-17
+
+### Added
+
+- Move templates between teams with `TemplatesApi::move_to_team`. Templates expose
+  `team_id` and team moves report the number of templates moved.
+- Set signing capacities for template roles and envelope signers. A contact can sign
+  an assignment in two capacities with one invitation and verification.
+- Require scrolling when creating or scheduling an assignment. The signer can read
+  the requirement and declare scrolling for a single document or a batch.
+- Read the workspace two-factor authentication policy and change it with
+  `AccountApi::update_with_mfa`.
+
+### Fixed
+
+- Assignment estimates preserve signing steps and embedded flags. Template creation
+  and estimates reject incompatible notification and verification methods.
+- The OAuth example rejects ambiguous or empty callback results.
+
 ## [3.15.0] - 2026-12-14
 
 ### Added

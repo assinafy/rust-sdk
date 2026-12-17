@@ -73,6 +73,10 @@ pub struct Account {
     /// endpoint.
     #[serde(default)]
     pub is_delete_allowed: bool,
+    /// Whether members must use two-factor authentication in Assinafy apps.
+    /// This does not change API key or third-party OAuth access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_mfa: Option<bool>,
     /// Primary brand color as a 6-character hex string without a leading `#`
     /// (e.g. `"2072b9"`), when set. Populated by the by-id endpoint.
     #[serde(default)]

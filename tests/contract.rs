@@ -354,9 +354,9 @@ async fn verification_methods_work_on_assignment_and_template_create_and_estimat
                 &format!("/v1/documents/document/assignments{suffix}"),
             );
             let mut signer = json!({"verification_method":verification_wire, "notification_methods":[notification_wire]});
+            signer["step"] = json!(1);
             if !estimate {
                 signer["id"] = json!("signer");
-                signer["step"] = json!(1);
             }
             assert_eq!(
                 request.body,
@@ -708,4 +708,51 @@ async fn empty_contract_update_is_refused_locally_but_one_field_or_clear_sends()
             .unwrap();
         assert_eq!(server.join().unwrap().body, expected);
     }
+}
+
+#[tokio::test]
+async fn template_capacity_is_keyed_by_role_and_channel_rules_apply_to_estimates_and_creation() {
+    use assinafy::{models::SignerCapacity, resources::TemplateDocumentOptions};
+    let options = TemplateDocumentOptions::default()
+        .sign_as("role", SignerCapacity::Party)
+        .embedded_role("role");
+    let body = CreateDocumentFromTemplateBody::default()
+        .signers([TemplateDocumentSigner::existing("role", "contact")]);
+    for estimate in [false, true] {
+        let (client, server) = mock(if estimate {
+            json!({"total_credits":0,"has_sufficient_resources":true})
+        } else {
+            json!({"id":"doc","name":"Agreement","status":"uploaded"})
+        });
+        let api = client.templates("account");
+        if estimate {
+            api.estimate_cost_with_options("template", &body, &options)
+                .await
+                .unwrap();
+        } else {
+            api.create_document_with_options("template", &body, &options)
+                .await
+                .unwrap();
+        }
+        let payload = server.join().unwrap().body;
+        let mut expected = json!({"role_id":"role","sign_as":"Party"});
+        if !estimate {
+            expected["id"] = json!("contact");
+            expected["embedded"] = json!(true);
+        }
+        assert_eq!(payload, json!({"signers":[expected]}));
+    }
+    let invalid = body.signers([TemplateDocumentSigner::existing("role", "contact")
+        .verification_method(VerificationMethod::Email)
+        .notification_methods(vec![NotificationMethod::Whatsapp])]);
+    let client = validation_client();
+    let api = client.templates("account");
+    assert!(matches!(
+        api.estimate_cost("template", &invalid).await,
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        api.create_document("template", &invalid).await,
+        Err(Error::Validation(_))
+    ));
 }

@@ -81,7 +81,7 @@ pub struct TeamMembersAdded {
     pub credentials: Vec<MemberCredentials>,
 }
 
-/// How many documents and envelopes a team move refiled.
+/// How many documents, envelopes and templates a team move refiled.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TeamMoveResult {
@@ -91,6 +91,9 @@ pub struct TeamMoveResult {
     /// Envelopes moved.
     #[serde(default)]
     pub envelopes: u64,
+    /// Templates moved.
+    #[serde(default)]
+    pub templates: u64,
 }
 
 #[cfg(test)]

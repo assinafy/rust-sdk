@@ -74,6 +74,10 @@ pub struct UserAccount {
     /// Whether the user may delete this account.
     #[serde(default)]
     pub is_delete_allowed: bool,
+    /// Whether members must use two-factor authentication in Assinafy apps.
+    /// This does not change API key or third-party OAuth access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_mfa: Option<bool>,
     /// ISO-8601 creation timestamp.
     #[serde(default)]
     pub created_at: String,
@@ -87,6 +91,7 @@ impl From<UserAccount> for Account {
             name: ua.name,
             roles: ua.roles,
             is_delete_allowed: ua.is_delete_allowed,
+            require_mfa: ua.require_mfa,
             primary_color: ua.primary_color,
             secondary_color: ua.secondary_color,
             notification_sender_type: ua.notification_sender_type,
