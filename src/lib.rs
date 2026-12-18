@@ -12,7 +12,7 @@
 //!
 //! Account-level operations are reached via [`Client::accounts_api`] (list and
 //! create accounts) and [`Client::account`] (get/update/delete an account plus
-//! its theme, logo, usage, signing capabilities and notification policy).
+//! its theme, logo, usage, signing capabilities, retention and notification policy).
 //!
 //! ## Quick start
 //!

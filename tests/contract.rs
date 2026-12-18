@@ -47,12 +47,15 @@ async fn assignment_and_document_search_send_documented_sort_queries() {
         ]
     );
 
-    let (client, server) = mock(json!([]));
-    client
+    let (client, server) = mock(
+        json!([{"id":"doc","name":"contract","status":"metadata_ready","awaiting_certification":false}]),
+    );
+    let result = client
         .documents()
         .search(
             "account",
             SearchDocumentsRequest::new("contract")
+                .expand_awaiting_certification()
                 .status("metadata_ready")
                 .sort("-updated_at")
                 .page(2)
@@ -60,9 +63,11 @@ async fn assignment_and_document_search_send_documented_sort_queries() {
         )
         .await
         .unwrap();
+    assert_eq!(result.data[0].awaiting_certification, Some(false));
     assert_eq!(
         server.join().unwrap().url.query_pairs().collect::<Vec<_>>(),
         [
+            ("expand".into(), "awaiting_certification".into()),
             ("search".into(), "contract".into()),
             ("status".into(), "metadata_ready".into()),
             ("sort".into(), "-updated_at".into()),

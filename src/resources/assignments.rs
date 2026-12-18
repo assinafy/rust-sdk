@@ -615,7 +615,8 @@ impl AssignmentField {
 
     /// Set `left`, `top`, `width`, `height` and `fontSize` in 150-DPI page
     /// pixels. Keep the rectangle inside the page bounds. Radio buttons
-    /// need one line per choice.
+    /// need one line per choice. Optional presentation keys are `fontFamily`
+    /// and `backgroundColor`.
     pub fn display_settings(mut self, settings: impl Into<serde_json::Value>) -> Self {
         self.display_settings = Some(settings.into());
         self

@@ -375,8 +375,11 @@ async fn account_usage_preserves_unlimited_and_fractional_balances() {
 
 #[tokio::test]
 async fn signer_envelope_filters_keep_workspace_and_signer_auth_separate() {
-    let (client, server) = mock(json!([]));
-    client
+    let (client, server) = mock(json!([
+        {"id":"doc","name":"contract","status":"pending_signature","is_readable":false},
+        {"id":"other","name":"notice","status":"pending_signature"}
+    ]));
+    let page = client
         .with_auth(Auth::AccessCode("sentinel-code".into()))
         .signer_self()
         .list_documents("signer")
@@ -384,6 +387,8 @@ async fn signer_envelope_filters_keep_workspace_and_signer_auth_separate() {
         .send()
         .await
         .unwrap();
+    assert_eq!(page.data[0].is_readable, Some(false));
+    assert_eq!(page.data[1].is_readable, None);
     let request = server.join().unwrap();
     assert_request(&request, "GET", "/v1/signers/signer/documents", true);
     assert!(

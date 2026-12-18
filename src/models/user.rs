@@ -118,7 +118,7 @@ pub struct SelfUser {
     pub accounts: Vec<UserAccount>,
 }
 
-/// Owner-facing document e-mail preferences for the authenticated user.
+/// Owner-facing document, contract and plan e-mail preferences for the authenticated user.
 ///
 /// Returned in full by both notification-preference endpoints. `true` means
 /// the corresponding e-mail is enabled across every account the user belongs
@@ -140,7 +140,9 @@ pub struct SelfUser {
 ///   "ContractRenewalNotice": true,
 ///   "ContractExpiring": true,
 ///   "ContractExpired": true,
-///   "ContractRenewed": true
+///   "ContractRenewed": true,
+///   "PlanLimitNear": true,
+///   "PlanLimitReached": true
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +187,12 @@ pub struct NotificationPreferences {
     /// A tracked contract was automatically renewed.
     #[serde(rename = "ContractRenewed", default = "default_true")]
     pub contract_renewed: bool,
+    /// A Free workspace the user owns is near its monthly document limit.
+    #[serde(rename = "PlanLimitNear", default = "default_true")]
+    pub plan_limit_near: bool,
+    /// A Free workspace the user owns has reached its monthly document limit.
+    #[serde(rename = "PlanLimitReached", default = "default_true")]
+    pub plan_limit_reached: bool,
 }
 
 fn default_true() -> bool {

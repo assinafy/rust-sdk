@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.16"
+assinafy = "3.17"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -112,6 +112,14 @@ The signer client must carry only `Auth::AccessCode`. For biometric verification
 
 A1/A3 completion requires the signer's own certificate and the Web PKI browser extension. Its start/complete handshake is outside the published OpenAPI contract and this server SDK; the SDK fully configures, estimates, creates, and observes certificate assignments and downloads their PAdES artifact.
 
+## Document access and retention
+
+With a signer code, check `is_readable` on `signer_self().list_documents(signer).send()`. When false, ask the signer to open that document's own link. To distinguish a completed signing from certification in progress, use `SearchDocumentsRequest::new("").expand_awaiting_certification()`. A true value means all signatures are in and certification has yet to start.
+
+Owners on eligible plans read `account(id).document_retention()` and set the period with `set_document_retention(Some("P12M"))`. The period applies to previously finished documents too. Owners get seven days' notice before hiding. Check `documents().retention(doc)` and use `documents().keep(doc)` to exempt a document permanently.
+
+**Disabling retention with `None` still leaves hidden documents scheduled for erasure.** Owners on any plan can page through `account(id).hidden_documents(Some(1), Some(20))` and call `restore_hidden_document(doc)` before erasure starts, normally 30 days after hiding. Restoration also exempts the document. After erasure, hash verification can still succeed with `erased_at` set. The files are gone.
+
 ## Templates, contracts, and webhooks
 
 Template document creation accepts existing signer IDs or inline `TemplateDocumentSigner::from_email(role, email, name)` contacts. `estimate_cost` projects only pricing fields. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` with `estimate_cost_with_options` and `create_document_with_options`. Template CRUD and page download remain available through the compatibility methods.
@@ -131,6 +139,8 @@ Assignment/template creation options and envelope bodies accept `max_total_credi
 For embedded signing, configure exact origins with `embedded_signing()`, mark the assignment/template signer embedded, create a short-lived session, and load its URL in the iframe. Exchange is single-use, even on failure: never retry it. Keep the session URL and signer access code private; embedded signers still receive the normal invitation. Iframes support Email/Whatsapp verification; biometric and certificate completion use the hosted signing flow.
 
 Owners can set `account(id).update_notification_policy(...)`; users independently set email and push preferences. Signer clients can load `theme()`/`download_logo()` and request a certified copy; expired download links must be renewed through the resend operation.
+
+Use `UpdateNotificationPreferencesBody::new().plan_limit_near(true).plan_limit_reached(true)` with `users().update_notification_preferences(...)` to receive email when a Free workspace you own approaches or reaches its monthly document limit.
 
 ## Scheduled sends, signer capacities, and watchers
 

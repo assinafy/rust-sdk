@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.16"
+assinafy = "3.17"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -112,6 +112,14 @@ O cliente do signatário deve carregar somente `Auth::AccessCode`. Para biometri
 
 A conclusão A1/A3 exige o certificado do próprio signatário e a extensão Web PKI. O handshake start/complete fica fora do contrato OpenAPI publicado e deste SDK de servidor; o SDK configura, estima, cria e acompanha assignments por certificado e baixa seu artefato PAdES.
 
+## Acesso e retenção de documentos
+
+Com o código do signatário, consulte `is_readable` em `signer_self().list_documents(signer).send()`. Se for falso, oriente o signatário a abrir o link do próprio documento. Na busca, use `SearchDocumentsRequest::new("").expand_awaiting_certification()`. O valor verdadeiro indica que todos assinaram e a certificação ainda não começou.
+
+Em planos compatíveis, o proprietário consulta `account(id).document_retention()` e define o prazo com `set_document_retention(Some("P12M"))`. O prazo vale também para documentos já finalizados. Os proprietários recebem um aviso sete dias antes da ocultação. Consulte `documents().retention(doc)` e use `documents().keep(doc)` para isentar o documento permanentemente.
+
+**Desativar a retenção com `None` mantém a exclusão programada dos documentos já ocultos.** Em qualquer plano, o proprietário pode percorrer as páginas de `account(id).hidden_documents(Some(1), Some(20))` e chamar `restore_hidden_document(doc)` antes do início da exclusão, em geral 30 dias após a ocultação. A restauração também isenta o documento. Após a exclusão, a verificação por hash pode confirmar a autenticidade com `erased_at` preenchido. Os arquivos não estão mais disponíveis.
+
 ## Templates, contratos e webhooks
 
 A criação por template aceita IDs existentes ou contatos inline com `TemplateDocumentSigner::from_email(role, email, name)`. `estimate_cost` projeta apenas campos de preço. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` com `estimate_cost_with_options` e `create_document_with_options`. CRUD e download de página de templates continuam disponíveis pelos métodos de compatibilidade.
@@ -131,6 +139,8 @@ Opções de criação de assignment/template e corpos de envelope aceitam `max_t
 Para assinatura incorporada, configure origens exatas com `embedded_signing()`, marque o signatário de assignment/template como embedded, crie uma sessão curta e carregue sua URL no iframe. A troca é de uso único, inclusive em falha: nunca a repita. Mantenha URL e código de acesso privados; signatários embedded continuam recebendo o convite normal. Iframes aceitam verificação Email/Whatsapp; biometria e certificado usam o fluxo de assinatura hospedado.
 
 Proprietários configuram `account(id).update_notification_policy(...)`; usuários definem preferências de email e push separadamente. Clientes do signatário podem carregar `theme()`/`download_logo()` e solicitar cópia certificada; links expirados devem ser renovados pela operação de reenvio.
+
+Use `UpdateNotificationPreferencesBody::new().plan_limit_near(true).plan_limit_reached(true)` em `users().update_notification_preferences(...)` para receber emails quando uma conta gratuita da qual você é proprietário estiver perto do limite mensal de documentos ou atingi-lo.
 
 ## Envios agendados, qualificação e observadores
 

@@ -39,6 +39,8 @@ partial_bool_update! {
         contract_expiring => "Enable or disable the contract-expiring e-mail.",
         contract_expired => "Enable or disable the contract-expired e-mail.",
         contract_renewed => "Enable or disable the contract-renewed e-mail.",
+        plan_limit_near => "Notify the owner when a Free workspace nears its monthly document limit.",
+        plan_limit_reached => "Notify the owner when a Free workspace reaches its monthly document limit.",
     }
 }
 
@@ -152,7 +154,7 @@ impl<'a> UsersApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Retrieve all thirteen owner-facing document and contract e-mail preferences.
+    /// Retrieve owner-facing document, contract and plan e-mail preferences.
     ///
     /// `GET /users/self/notification-preferences`. All keys are always
     /// returned; each defaults to `true` until changed. OAuth access tokens
@@ -178,7 +180,9 @@ impl<'a> UsersApi<'a> {
     ///   "ContractRenewalNotice": true,
     ///   "ContractExpiring": true,
     ///   "ContractExpired": true,
-    ///   "ContractRenewed": true
+    ///   "ContractRenewed": true,
+    ///   "PlanLimitNear": true,
+    ///   "PlanLimitReached": true
     /// } }
     /// ```
     pub async fn notification_preferences(&self) -> Result<NotificationPreferences> {
@@ -188,7 +192,7 @@ impl<'a> UsersApi<'a> {
         self.http.send_envelope(req).await
     }
 
-    /// Update one or more owner-facing document or contract e-mail preferences.
+    /// Update one or more owner-facing document, contract or plan e-mail preferences.
     ///
     /// `PUT /users/self/notification-preferences`. Omitted keys keep their
     /// current values. An empty update is rejected locally as
@@ -218,7 +222,9 @@ impl<'a> UsersApi<'a> {
     ///   "ContractRenewalNotice": true,
     ///   "ContractExpiring": true,
     ///   "ContractExpired": true,
-    ///   "ContractRenewed": true
+    ///   "ContractRenewed": true,
+    ///   "PlanLimitNear": true,
+    ///   "PlanLimitReached": true
     /// } }
     /// ```
     pub async fn update_notification_preferences(
@@ -334,14 +340,18 @@ mod tests {
         let body = UpdateNotificationPreferencesBody::new()
             .document_completed(false)
             .signer_whatsapp_failed(true)
-            .contract_expiring(false);
+            .contract_expiring(false)
+            .plan_limit_near(false)
+            .plan_limit_reached(true);
         assert!(!body.is_empty());
         assert_eq!(
             serde_json::to_value(body).unwrap(),
             serde_json::json!({
                 "DocumentCompleted": false,
                 "SignerWhatsappFailed": true,
-                "ContractExpiring": false
+                "ContractExpiring": false,
+                "PlanLimitNear": false,
+                "PlanLimitReached": true
             })
         );
     }
@@ -359,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn notification_preferences_decode_all_thirteen_api_keys() {
+    fn notification_preferences_decode_all_api_keys() {
         let preferences: NotificationPreferences = serde_json::from_value(serde_json::json!({
             "DocumentCompleted": false,
             "SignerDeclined": true,
@@ -373,7 +383,9 @@ mod tests {
             "ContractRenewalNotice": true,
             "ContractExpiring": false,
             "ContractExpired": true,
-            "ContractRenewed": false
+            "ContractRenewed": false,
+            "PlanLimitNear": false,
+            "PlanLimitReached": false
         }))
         .unwrap();
 
@@ -387,5 +399,7 @@ mod tests {
         assert!(!preferences.contract_expiring);
         assert!(preferences.contract_expired);
         assert!(!preferences.contract_renewed);
+        assert!(!preferences.plan_limit_near);
+        assert!(!preferences.plan_limit_reached);
     }
 }

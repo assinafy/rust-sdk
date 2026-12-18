@@ -4,6 +4,18 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.17.0] - 2026-12-18
+
+### Added
+
+- Owners can manage document retention, check hiding dates, keep individual
+  documents, list hidden documents and restore them before erasure.
+- Hash verification returns `erased_at` for documents erased under retention.
+- Document search can expand `awaiting_certification`. Signer document lists
+  expose `is_readable` when requested with a signer access code.
+- Owners can configure emails for approaching and reaching the monthly
+  document limit on Free workspaces.
+
 ## [3.16.0] - 2026-12-17
 
 ### Added

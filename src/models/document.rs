@@ -50,6 +50,10 @@ pub struct Document {
     /// Whether the document is closed (signed, declined, expired, etc.).
     #[serde(default)]
     pub is_closed: bool,
+    /// Whether everyone has signed and certification has yet to start.
+    /// Only returned by document search with `expand=awaiting_certification`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaiting_certification: Option<bool>,
     /// Signing URL for the document (when applicable).
     #[serde(default)]
     pub signing_url: Option<String>,
@@ -66,6 +70,10 @@ pub struct Document {
     /// Envelope identity when requested with `expand=envelope`.
     #[serde(default)]
     pub envelope: Option<DocumentEnvelopeRef>,
+    /// Whether the signer code satisfies this document's identity or certificate
+    /// check for reading. Only present on signer lists. Other access rules still apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_readable: Option<bool>,
     /// Whether this signer's access code is closed, on signer-facing reads.
     #[serde(default)]
     pub is_signer_access_closed: Option<bool>,
@@ -112,12 +120,14 @@ impl fmt::Debug for Document {
             .field("assignment", &self.assignment)
             .field("current_signer", &self.current_signer)
             .field("is_closed", &self.is_closed)
+            .field("awaiting_certification", &self.awaiting_certification)
             .field("signing_url", &"**redacted**")
             .field("verification_code", &self.verification_code)
             .field("verification_url", &self.verification_url)
             .field("envelope_id", &self.envelope_id)
             .field("envelope", &self.envelope)
             .field("require_scroll_to_end", &self.require_scroll_to_end)
+            .field("is_readable", &self.is_readable)
             .field("is_signer_access_closed", &self.is_signer_access_closed)
             .field("certified_copy", &self.certified_copy)
             .field("has_contract", &self.has_contract)
@@ -387,12 +397,15 @@ pub struct DocumentVerification {
     /// First recorded certification timestamp, absent for some historical documents.
     #[serde(default)]
     pub certificated_at: Option<String>,
+    /// When retention erased the files and signer data, if applicable.
+    #[serde(default)]
+    pub erased_at: Option<String>,
     /// Timestamp the verification was performed (ISO-8601).
     #[serde(default)]
     pub verified_at: Option<String>,
     /// Whether the document is a valid, signed Assinafy document.
     pub is_valid: bool,
-    /// Human-readable detail. Empty on success; explains the failure otherwise.
+    /// Verification details, including signing and erasure dates for erased documents.
     #[serde(default)]
     pub message: String,
 }
@@ -519,4 +532,39 @@ fn number_or_string<'de, D: serde::Deserializer<'de>>(
             }
         },
     )
+}
+
+/// Workspace retention policy for finished documents.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DocumentRetentionSetting {
+    /// ISO 8601 period in months, or null when automatic hiding is disabled.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub period: Option<String>,
+}
+
+/// A document's status under its workspace's retention policy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DocumentRetention {
+    /// Announced hiding date (YYYY-MM-DD), or null before an announcement.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub deletes_on: Option<String>,
+    /// An owner exempted the document from automatic hiding and erasure.
+    pub kept: bool,
+}
+
+/// A document hidden by retention that an owner can still restore.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HiddenDocument {
+    /// Document identifier.
+    pub id: String,
+    /// Display name, if one was stored.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Date the document was hidden (YYYY-MM-DD).
+    pub hidden_on: String,
+    /// Scheduled erasure date (YYYY-MM-DD). Erasure pauses on ineligible plans.
+    pub erases_on: String,
 }

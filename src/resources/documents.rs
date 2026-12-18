@@ -8,8 +8,8 @@ use reqwest::Method;
 use crate::error::{Error, Result};
 use crate::http::{DOCUMENT_TYPES, FilePart, HttpClient};
 use crate::models::{
-    ArtifactName, Document, DocumentSignerCapacity, DocumentStatusInfo, DocumentVerification,
-    Signer, SignerNotificationHistory,
+    ArtifactName, Document, DocumentRetention, DocumentSignerCapacity, DocumentStatusInfo,
+    DocumentVerification, Signer, SignerNotificationHistory,
 };
 use crate::pagination::Page;
 
@@ -110,6 +110,7 @@ impl ListDocumentsRequest {
 #[derive(Debug, Clone)]
 pub struct SearchDocumentsRequest {
     search: String,
+    awaiting_certification: bool,
     status: Option<String>,
     envelope_id: Option<String>,
     sort: Option<String>,
@@ -123,6 +124,7 @@ impl SearchDocumentsRequest {
     pub fn new<S: Into<String>>(term: S) -> Self {
         Self {
             search: term.into(),
+            awaiting_certification: false,
             status: None,
             envelope_id: None,
             sort: None,
@@ -134,6 +136,12 @@ impl SearchDocumentsRequest {
     /// Restrict results to documents in an envelope.
     pub fn envelope_id(mut self, id: impl Into<String>) -> Self {
         self.envelope_id = Some(id.into());
+        self
+    }
+
+    /// Include [Document::awaiting_certification] in each result.
+    pub fn expand_awaiting_certification(mut self) -> Self {
+        self.awaiting_certification = true;
         self
     }
 
@@ -164,6 +172,9 @@ impl SearchDocumentsRequest {
 
     fn into_query(self) -> Vec<(&'static str, String)> {
         let mut q = Vec::new();
+        if self.awaiting_certification {
+            q.push(("expand", "awaiting_certification".into()));
+        }
         if !self.search.is_empty() {
             q.push(("search", self.search));
         }
@@ -461,7 +472,7 @@ impl<'a> DocumentsApi<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"search": "contract", "status": "metadata_ready", "sort": "-updated_at", "page": 1, "per-page": 20}
+    /// {"search": "contract", "expand": "awaiting_certification", "status": "metadata_ready", "sort": "-updated_at", "page": 1, "per-page": 20}
     /// ```
     ///
     /// # Response payload
@@ -469,7 +480,7 @@ impl<'a> DocumentsApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": [
     ///   { "id": "103acccd24234c07858ffddf6d84", "name": "contract.pdf", "status": "metadata_ready",
-    ///     "account_id": "102d25a4a1b2c3d4e5f60718",
+    ///     "account_id": "102d25a4a1b2c3d4e5f60718", "awaiting_certification": false,
     ///     "artifacts": { "original": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/download/original" }, "tags": [] }
     /// ]}
     /// ```
@@ -940,12 +951,49 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_download(req).await
     }
 
+    /// Read the announced hiding date and retention exemption.
+    /// `GET /documents/{documentId}/retention`. Requires an owner on a plan
+    /// with retention. OAuth applications receive 403.
+    ///
+    /// # Request payload
+    /// No body or query parameters.
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"deletes_on":"2027-01-08","kept":false}}
+    /// ```
+    pub async fn retention(&self, document_id: &str) -> Result<DocumentRetention> {
+        let path = self.http.path(&["documents", document_id, "retention"])?;
+        let req = self.http.request_workspace(Method::GET, &path)?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Permanently exempt a document from retention and cancel any announced hiding.
+    /// `PUT /documents/{documentId}/retention/keep`. Requires the same owner
+    /// access as [reading retention](Self::retention). Repeating it has no effect.
+    ///
+    /// # Request payload
+    /// No body or query parameters.
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"deletes_on":null,"kept":true}}
+    /// ```
+    pub async fn keep(&self, document_id: &str) -> Result<DocumentRetention> {
+        let path = self
+            .http
+            .path(&["documents", document_id, "retention", "keep"])?;
+        let req = self.http.request_workspace(Method::PUT, &path)?;
+        self.http.send_envelope(req).await
+    }
+
     /// Verify the authenticity of a document by its signature hash.
     ///
     /// `GET /documents/{signature_hash}/verify`. Requires no authentication.
     /// When the hash is unknown the call still succeeds with
     /// [`DocumentVerification::is_valid`] set to `false`. Note that
-    /// `page_count` and `signer_count` are returned as strings.
+    /// `page_count` and `signer_count` are returned as strings. An erased
+    /// document can still be valid. Check `erased_at` before requesting files.
     ///
     /// # Request payload
     ///
@@ -960,7 +1008,7 @@ impl<'a> DocumentsApi<'a> {
     ///   "status": "certificated", "page_count": "1", "signer_count": "1",
     ///   "completed_count": 1, "completed_at": "2026-07-19T19:27:44Z",
     ///   "certificated_at": "2026-07-19T19:27:45Z",
-    ///   "verified_at": "2026-07-19T19:27:46Z", "is_valid": true, "message": "" } }
+    ///   "erased_at": null, "verified_at": "2026-07-19T19:27:46Z", "is_valid": true, "message": "" } }
     /// ```
     pub async fn verify<S: AsRef<str>>(&self, signature_hash: S) -> Result<DocumentVerification> {
         let path = self

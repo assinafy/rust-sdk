@@ -14,7 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::http::{FilePart, HttpClient, IMAGE_TYPES};
-use crate::models::{Account, AccountAddress, AccountIdentity, AccountTheme, DocumentStatsRow};
+use crate::models::{
+    Account, AccountAddress, AccountIdentity, AccountTheme, DocumentRetention,
+    DocumentRetentionSetting, DocumentStatsRow, HiddenDocument,
+};
+use crate::pagination::Page;
 
 pub use crate::models::NotificationSenderType;
 
@@ -605,6 +609,121 @@ impl UpdateNotificationPolicyBody {
 }
 
 impl AccountApi<'_> {
+    /// Read the owner's retention period for finished documents.
+    /// `GET /accounts/{accountId}/document-retention`. Requires a plan with
+    /// retention and owner credentials. OAuth applications receive 403.
+    ///
+    /// # Request payload
+    /// No body or query parameters.
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"period":"P12M"}}
+    /// ```
+    pub async fn document_retention(&self) -> Result<DocumentRetentionSetting> {
+        let path = self
+            .http
+            .path(&["accounts", &self.account_id, "document-retention"])?;
+        let req = self.http.request_workspace(Method::GET, &path)?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Set the owner's retention period, including for previously finished documents.
+    /// `PUT /accounts/{accountId}/document-retention`. Requires the same access as
+    /// [reading the period](Self::document_retention).
+    ///
+    /// Use `P3M`, `P6M`, `P12M`, `P24M` or `P60M` for the number of months.
+    /// Owners receive seven days' notice before hiding. Erasure follows 30 days
+    /// after hiding. Passing `None` sends null and stops future hidings. It does
+    /// **not** prevent erasure of hidden documents. Restore those separately.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"period":"P12M"}
+    /// ```
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"period":"P12M"}}
+    /// ```
+    pub async fn set_document_retention(
+        &self,
+        period: Option<&str>,
+    ) -> Result<DocumentRetentionSetting> {
+        if !matches!(
+            period,
+            None | Some("P3M" | "P6M" | "P12M" | "P24M" | "P60M")
+        ) {
+            return Err(Error::Validation(
+                "retention period must be P3M, P6M, P12M, P24M, P60M or null".into(),
+            ));
+        }
+        let path = self
+            .http
+            .path(&["accounts", &self.account_id, "document-retention"])?;
+        let req = self
+            .http
+            .request_workspace(Method::PUT, &path)?
+            .json(&serde_json::json!({"period": period}));
+        self.http.send_envelope(req).await
+    }
+
+    /// List documents hidden by retention, most recently hidden first.
+    /// `GET /accounts/{accountId}/document-retention/hidden`. Owners on any
+    /// plan can list these until erasure starts. OAuth applications receive 403.
+    ///
+    /// # Request payload
+    /// Optional query parameters. The first page is 1 and the default size is 20.
+    /// ```json
+    /// {"page":1,"per-page":20}
+    /// ```
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":[{"id":"doc_1","name":null,"hidden_on":"2027-01-08","erases_on":"2027-02-07"}]}
+    /// ```
+    pub async fn hidden_documents(
+        &self,
+        page: Option<u32>,
+        per_page: Option<u32>,
+    ) -> Result<Page<HiddenDocument>> {
+        let path =
+            self.http
+                .path(&["accounts", &self.account_id, "document-retention", "hidden"])?;
+        let mut query = Vec::new();
+        crate::pagination::push_paging(&mut query, page, per_page);
+        let req = self
+            .http
+            .request_workspace(Method::GET, &path)?
+            .query(&query);
+        self.http.send_paged(req).await
+    }
+
+    /// Restore a retention-hidden document to its team and exempt it from future hiding.
+    /// `PUT /accounts/{accountId}/document-retention/hidden/{documentId}/restore`.
+    /// Owners on any plan can restore it before erasure begins (410 afterwards).
+    /// Member-deleted documents return 404. OAuth applications receive 403.
+    ///
+    /// # Request payload
+    /// No body or query parameters.
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"deletes_on":null,"kept":true}}
+    /// ```
+    pub async fn restore_hidden_document(&self, document_id: &str) -> Result<DocumentRetention> {
+        let path = self.http.path(&[
+            "accounts",
+            &self.account_id,
+            "document-retention",
+            "hidden",
+            document_id,
+            "restore",
+        ])?;
+        let req = self.http.request_workspace(Method::PUT, &path)?;
+        self.http.send_envelope(req).await
+    }
+
     /// Read account capabilities. Requires `account:read` for OAuth apps.
     /// `GET /accounts/{account_id}?expand=signing_features`.
     /// # Request payload

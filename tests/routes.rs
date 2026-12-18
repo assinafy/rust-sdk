@@ -715,3 +715,139 @@ async fn workspace_mfa_distinguishes_false_from_an_omitted_update() {
         assert_eq!(request.body, expected);
     }
 }
+
+#[tokio::test]
+async fn retention_settings_send_explicit_null_and_only_supported_periods() {
+    let path = "/v1/accounts/acc/document-retention";
+    let (client, server) = mock(json!({}));
+    assert!(matches!(
+        api_key(&client).account("acc").document_retention().await,
+        Err(Error::UnexpectedResponse(_))
+    ));
+    server.join().unwrap();
+
+    let (client, server) = mock(json!({"period":null}));
+    let setting = api_key(&client)
+        .account("acc")
+        .document_retention()
+        .await
+        .unwrap();
+    assert_eq!(setting.period, None);
+    check(&server.join().unwrap(), "GET", path);
+
+    for period in [
+        Some("P3M"),
+        Some("P6M"),
+        Some("P12M"),
+        Some("P24M"),
+        Some("P60M"),
+        None,
+    ] {
+        let payload = json!({"period":period});
+        let (client, server) = mock(payload.clone());
+        let result = api_key(&client)
+            .account("acc")
+            .set_document_retention(period)
+            .await
+            .unwrap();
+        assert_eq!(result.period.as_deref(), period);
+        let request = server.join().unwrap();
+        check(&request, "PUT", path);
+        assert_eq!(request.body, payload);
+    }
+
+    let client = validation_client();
+    assert!(matches!(
+        api_key(&client)
+            .account("acc")
+            .set_document_retention(Some("P1Y"))
+            .await,
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        signer(&client).documents().keep("doc").await,
+        Err(Error::Config(_))
+    ));
+    assert!(matches!(
+        api_key(&client)
+            .account("acc")
+            .restore_hidden_document("../doc")
+            .await,
+        Err(Error::Config(_))
+    ));
+}
+
+#[tokio::test]
+async fn document_retention_and_recovery_preserve_dates_and_paging() {
+    let (client, server) = mock(json!({"deletes_on":"2027-01-08","kept":false}));
+    let state = api_key(&client).documents().retention("doc").await.unwrap();
+    assert!(!state.kept);
+    assert_eq!(state.deletes_on.as_deref(), Some("2027-01-08"));
+    check(
+        &server.join().unwrap(),
+        "GET",
+        "/v1/documents/doc/retention",
+    );
+
+    let (client, server) = common::mock_http("200 OK", "application/json",
+        "X-Pagination-Current-Page: 2\r\nX-Pagination-Page-Count: 3\r\n",
+        json!({"status":200,"message":"","data":[{"id":"doc","name":null,"hidden_on":"2027-01-08","erases_on":"2027-02-07"}]}).to_string().into_bytes());
+    let page = api_key(&client)
+        .account("acc")
+        .hidden_documents(Some(2), Some(10))
+        .await
+        .unwrap();
+    assert_eq!(page.next_page(), Some(3));
+    assert_eq!(page.data[0].name, None);
+    assert_eq!(page.data[0].erases_on, "2027-02-07");
+    let req = server.join().unwrap();
+    check(&req, "GET", "/v1/accounts/acc/document-retention/hidden");
+    assert_eq!(query(&req, "page"), ["2"]);
+    assert_eq!(query(&req, "per-page"), ["10"]);
+
+    let kept = json!({"deletes_on":null,"kept":true});
+    let (client, server) = mock(kept.clone());
+    let restored = api_key(&client)
+        .account("acc")
+        .restore_hidden_document(&page.data[0].id)
+        .await
+        .unwrap();
+    assert!(restored.kept && restored.deletes_on.is_none());
+    let req = server.join().unwrap();
+    check(
+        &req,
+        "PUT",
+        "/v1/accounts/acc/document-retention/hidden/doc/restore",
+    );
+    assert!(req.body.is_null());
+
+    let (client, server) = mock(kept);
+    assert!(api_key(&client).documents().keep("doc").await.unwrap().kept);
+    let req = server.join().unwrap();
+    check(&req, "PUT", "/v1/documents/doc/retention/keep");
+    assert!(req.body.is_null());
+}
+
+#[tokio::test]
+async fn erased_documents_still_verify_but_cannot_be_restored() {
+    let (client, server) = common::mock_http(
+        "410 Gone",
+        "application/json",
+        "",
+        br#"{"status":410,"message":"Gone"}"#.to_vec(),
+    );
+    let err = api_key(&client)
+        .account("acc")
+        .restore_hidden_document("doc")
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Some(410));
+    server.join().unwrap();
+
+    let (client, server) =
+        mock(json!({"is_valid":true,"erased_at":"2027-02-07T01:00:00Z","id":null}));
+    let result = api_key(&client).documents().verify("hash").await.unwrap();
+    assert!(result.is_valid);
+    assert_eq!(result.erased_at.as_deref(), Some("2027-02-07T01:00:00Z"));
+    assert!(!server.join().unwrap().headers.contains_key("x-api-key"));
+}

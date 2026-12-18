@@ -281,7 +281,10 @@ impl<'a> ListSignerDocumentsRequest<'a> {
     /// # Response payload
     ///
     /// Paginated via `X-Pagination-*` headers; the body is an enveloped array
-    /// of documents.
+    /// of documents. With a signer code, `is_readable: false` means the signer
+    /// must open the document from its own link to complete the required check.
+    /// An identity review in progress permits reading without implying approval.
+    /// Workspace responses omit this field.
     ///
     /// ```json
     /// {
@@ -296,6 +299,7 @@ impl<'a> ListSignerDocumentsRequest<'a> {
     ///       "status": "metadata_ready",
     ///       "artifacts": { "original": "https://api.example.invalid/v1/documents/103acccd24234c07858ffddf6d84/download/original" },
     ///       "is_closed": false,
+    ///       "is_readable": true,
     ///       "signing_url": "https://app.assinafy.com.br/sign/103acccd24234c07858ffddf6d84",
     ///       "decline_reason": null,
     ///       "declined_by": null,

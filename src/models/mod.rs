@@ -54,7 +54,8 @@ pub use contract::{
 pub use cost::{BlockingReason, CostBreakdownItem, CostEstimate};
 pub use document::{
     ArtifactName, CertifiedCopyAvailability, DeclinedBy, Document, DocumentEnvelopeRef,
-    DocumentPage, DocumentStatus, DocumentStatusInfo, DocumentVerification, PublicDocument,
+    DocumentPage, DocumentRetention, DocumentRetentionSetting, DocumentStatus, DocumentStatusInfo,
+    DocumentVerification, HiddenDocument, PublicDocument,
 };
 pub use embed::{EmbedOrigin, EmbedSession, EmbedSessionExchange};
 pub use envelope::{
