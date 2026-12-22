@@ -851,3 +851,206 @@ async fn erased_documents_still_verify_but_cannot_be_restored() {
     assert_eq!(result.erased_at.as_deref(), Some("2027-02-07T01:00:00Z"));
     assert!(!server.join().unwrap().headers.contains_key("x-api-key"));
 }
+
+#[tokio::test]
+async fn verified_participants_use_only_the_signer_code_and_explicit_scroll_state() {
+    use assinafy::models::ParticipantRole;
+    use assinafy::resources::HandoffBody;
+    for (role, expected, scope) in [
+        ("approver", ParticipantRole::Approver, Value::Null),
+        (
+            "signer",
+            ParticipantRole::Signer,
+            json!({"document_ids":["b","a"],"channels":["Email"],"extra":"sentinel-private"}),
+        ),
+        (
+            "future",
+            ParticipantRole::Other("future".into()),
+            Value::Null,
+        ),
+    ] {
+        let (client, server) = mock(json!({"role":role,"handoff":scope}));
+        let workflow = signer(&client).signer_self().workflow().await.unwrap();
+        assert_eq!(workflow.role, expected);
+        assert!(!format!("{workflow:?}").contains("sentinel-private"));
+        assert_eq!(workflow.handoff, (!scope.is_null()).then_some(scope));
+        let req = server.join().unwrap();
+        check_signer(&req, "GET", "/v1/signers/workflow");
+        assert!(req.body.is_null());
+    }
+    for state in [None, Some(false), Some(true)] {
+        let (client, server) = mock(Value::Null);
+        let result = signer(&client).signer_self().approve(state).await.unwrap();
+        assert!(result.is_null());
+        let req = server.join().unwrap();
+        check_signer(&req, "POST", "/v1/signers/approve");
+        assert_eq!(req.url.query_pairs().count(), 1);
+        assert_eq!(
+            req.body,
+            state.map_or(Value::Null, |v| json!({"scrolled_to_end":v}))
+        );
+    }
+    let (client, server) = mock(json!({"transferred":true}));
+    let body = HandoffBody::new(["b", "a"], "Maria Silva", "New representative")
+        .email("user@example.invalid");
+    let result = signer(&client).signer_self().handoff(&body).await.unwrap();
+    assert_eq!(result, json!({"transferred":true}));
+    let req = server.join().unwrap();
+    check_signer(&req, "POST", "/v1/signers/handoff");
+    assert_eq!(
+        req.body,
+        json!({"document_ids":["b","a"], "full_name":"Maria Silva",
+        "reason":"New representative","email":"user@example.invalid"})
+    );
+
+    let client = api_key(&validation_client());
+    let api = client.signer_self();
+    assert!(matches!(api.workflow().await, Err(Error::Config(_))));
+    assert!(matches!(api.handoff(&body).await, Err(Error::Config(_))));
+    assert!(matches!(api.approve(None).await, Err(Error::Config(_))));
+}
+
+#[tokio::test]
+async fn replacement_preserves_the_preview_and_targets_the_original_signer() {
+    use assinafy::resources::ReplaceSignerBody;
+    let path = "/v1/documents/doc/signers/current/replacement";
+    let preview = json!({"document_ids":["doc","a"],"channels":["Email"],"cost":0,"extra":true});
+    let (client, server) = mock(preview.clone());
+    let result = api_key(&client)
+        .assignments()
+        .replacement_preview("doc", "current")
+        .await
+        .unwrap();
+    assert_eq!(result, preview);
+    let req = server.join().unwrap();
+    check(&req, "GET", path);
+    assert!(req.body.is_null());
+
+    let reason = "á".repeat(255);
+    let body = ReplaceSignerBody::new(["doc", "a"], "next", &reason).max_total_credits(0.0);
+    let (client, server) = mock(json!([]));
+    let result = api_key(&client)
+        .assignments()
+        .replace_signer("doc", "current", &body)
+        .await
+        .unwrap();
+    assert_eq!(result, json!([]));
+    let req = server.join().unwrap();
+    check(&req, "POST", path);
+    assert_eq!(
+        req.body,
+        json!({"document_ids":["doc","a"],"signer_id":"next","reason":reason,"max_total_credits":0.0})
+    );
+
+    let client = signer(&validation_client());
+    assert!(matches!(
+        client
+            .assignments()
+            .replacement_preview("doc", "current")
+            .await,
+        Err(Error::Config(_))
+    ));
+    assert!(matches!(
+        client
+            .assignments()
+            .replace_signer("doc", "current", &body)
+            .await,
+        Err(Error::Config(_))
+    ));
+    let client = api_key(&validation_client());
+    assert!(matches!(
+        client
+            .assignments()
+            .replacement_preview("doc", "old/id")
+            .await,
+        Err(Error::Config(_))
+    ));
+    assert!(matches!(
+        client
+            .assignments()
+            .replace_signer("..", "current", &body)
+            .await,
+        Err(Error::Config(_))
+    ));
+}
+
+#[tokio::test]
+async fn transfer_errors_keep_the_http_status_and_reject_invalid_input_locally() {
+    use assinafy::resources::{HandoffBody, ReplaceSignerBody};
+    let body = HandoffBody::new(["doc"], "Maria Silva", "New recipient").whatsapp("+5500000000000");
+    let (client, server) = common::mock_http(
+        "409 Conflict",
+        "application/json",
+        "",
+        br#"{"status":409,"message":"Documents changed","data":null}"#.to_vec(),
+    );
+    let error = signer(&client)
+        .signer_self()
+        .handoff(&body)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), Some(409));
+    let req = server.join().unwrap();
+    assert_eq!(req.body["whatsapp_phone_number"], "+5500000000000");
+    assert!(req.body.get("email").is_none());
+    let client = validation_client();
+    for invalid in [
+        HandoffBody::new(["doc"], " ", "reason"),
+        HandoffBody::new(["doc"], "Maria Silva", "á".repeat(256)),
+        HandoffBody::new(["doc", " "], "Maria Silva", "reason"),
+    ] {
+        assert!(matches!(
+            signer(&client).signer_self().handoff(&invalid).await,
+            Err(Error::Validation(_))
+        ));
+    }
+    for invalid in [
+        ReplaceSignerBody::new(["doc"], " ", "reason"),
+        ReplaceSignerBody::new(["doc"], "next", " "),
+        ReplaceSignerBody::new(Vec::<String>::new(), "next", "reason"),
+        ReplaceSignerBody::new(["doc"], "next", "reason").max_total_credits(f64::NAN),
+        ReplaceSignerBody::new(["doc"], "next", "reason").max_total_credits(-1.0),
+    ] {
+        assert!(matches!(
+            api_key(&client)
+                .assignments()
+                .replace_signer("doc", "current", &invalid)
+                .await,
+            Err(Error::Validation(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn workflow_refusals_preserve_plan_and_verification_codes() {
+    for (status, code, expected) in [
+        ("400 Bad Request", "EmailVerificationRequired", 400),
+        ("403 Forbidden", "PlanRestricted", 403),
+        ("410 Gone", "SignerAccessClosed", 410),
+    ] {
+        let (client, server) = common::mock_http(
+            status,
+            "application/json",
+            "",
+            json!({"status":expected,"message":"Unavailable","data":null,"code":code})
+                .to_string()
+                .into_bytes(),
+        );
+        let error = match expected {
+            403 => api_key(&client)
+                .assignments()
+                .replacement_preview("doc", "current")
+                .await
+                .unwrap_err(),
+            410 => signer(&client)
+                .signer_self()
+                .approve(None)
+                .await
+                .unwrap_err(),
+            _ => signer(&client).signer_self().workflow().await.unwrap_err(),
+        };
+        assert_eq!(error.status(), Some(expected));
+        assert_eq!(error.code(), Some(code));
+        server.join().unwrap();
+    }
+}

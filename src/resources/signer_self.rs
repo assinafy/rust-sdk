@@ -14,9 +14,54 @@ use crate::error::{Error, Result};
 use crate::http::HttpClient;
 use crate::models::{
     ArtifactName, Document, IdentityVerification, IdentityVerificationSession, SignDocumentItem,
-    SignValue, Signer, SignerSelf, SignerTermsAcceptance, SignerType,
+    SignValue, Signer, SignerSelf, SignerTermsAcceptance, SignerType, SignerWorkflow,
 };
 use crate::pagination::Page;
+
+/// A verified signer's one-time transfer to a new recipient.
+#[derive(Clone, Serialize)]
+pub struct HandoffBody {
+    document_ids: Vec<String>,
+    full_name: String,
+    reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    whatsapp_phone_number: Option<String>,
+}
+
+impl HandoffBody {
+    /// Supply the pending documents in workflow order and the recipient's name.
+    pub fn new<I, S>(
+        document_ids: I,
+        full_name: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            document_ids: document_ids.into_iter().map(Into::into).collect(),
+            full_name: full_name.into(),
+            reason: reason.into(),
+            email: None,
+            whatsapp_phone_number: None,
+        }
+    }
+
+    /// Set the new recipient's email address for email invitations.
+    pub fn email(mut self, email: impl Into<String>) -> Self {
+        self.email = Some(email.into());
+        self
+    }
+
+    /// Set the new recipient's WhatsApp number for WhatsApp invitations.
+    pub fn whatsapp(mut self, phone: impl Into<String>) -> Self {
+        self.whatsapp_phone_number = Some(phone.into());
+        self
+    }
+}
 
 /// Body for `POST /verify`.
 ///
@@ -354,6 +399,71 @@ pub struct SignerSelfApi<'a> {
 impl<'a> SignerSelfApi<'a> {
     pub(crate) fn new(http: &'a HttpClient) -> Self {
         Self { http }
+    }
+
+    /// Read the verified participant's role and handoff scope.
+    /// `GET /signers/workflow`.
+    ///
+    /// # Request payload
+    /// No body. Only the signer access code is sent in the query.
+    ///
+    /// # Response payload
+    /// `handoff` is null when the participant cannot transfer the documents.
+    /// ```json
+    /// {"status":200,"message":"","data":{"role":"approver","handoff":null}}
+    /// ```
+    pub async fn workflow(&self) -> Result<SignerWorkflow> {
+        let req = self.http.request_signer(Method::GET, "signers/workflow")?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Transfer the pending documents once. `POST /signers/handoff`.
+    /// Use the scope and channels from [`Self::workflow`]. A 409 means the
+    /// document list changed. Refresh it and obtain confirmation again.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"document_ids":["doc_1"],"full_name":"Maria Silva","reason":"Authorized representative","email":"user@example.invalid"}
+    /// ```
+    /// # Response payload
+    /// HTTP 200 expires the old pending links. The server's `data` is returned unchanged.
+    /// Its shape is unspecified. This example shows an empty result.
+    /// ```json
+    /// {"status":200,"message":"","data":null}
+    /// ```
+    pub async fn handoff(&self, body: &HandoffBody) -> Result<serde_json::Value> {
+        super::assignments::validate_transfer(&body.document_ids, &body.reason)?;
+        if body.full_name.trim().is_empty() {
+            return Err(Error::Validation("a recipient name is required".into()));
+        }
+        let req = self
+            .http
+            .request_signer(Method::POST, "signers/handoff")?
+            .json(body);
+        self.http.send_envelope(req).await
+    }
+
+    /// Record a verified approver's decision without signing. `POST /signers/approve`.
+    /// Pass `Some(true)` only after the approver has scrolled to the end.
+    /// Use [`Self::decline`] to reject. A 409 means the review is no longer pending.
+    ///
+    /// # Request payload
+    /// Pass `None` to omit the body.
+    /// ```json
+    /// {"scrolled_to_end":true}
+    /// ```
+    /// # Response payload
+    /// HTTP 200 records approval. The server's `data` is returned unchanged.
+    /// Its shape is unspecified. This example shows an empty result.
+    /// ```json
+    /// {"status":200,"message":"","data":null}
+    /// ```
+    pub async fn approve(&self, scrolled_to_end: Option<bool>) -> Result<serde_json::Value> {
+        let mut req = self.http.request_signer(Method::POST, "signers/approve")?;
+        if let Some(scrolled) = scrolled_to_end {
+            req = req.json(&serde_json::json!({"scrolled_to_end": scrolled}));
+        }
+        self.http.send_envelope(req).await
     }
 
     /// Retrieve the authenticated signer.

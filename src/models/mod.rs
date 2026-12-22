@@ -70,7 +70,10 @@ pub use identity::{
 };
 pub use oauth::{AuthorizationServerMetadata, ProtectedResourceMetadata, TokenResponse, UserInfo};
 pub use scheduled_send::{ScheduledSend, ScheduledSendStatus, ScheduledSendType};
-pub use signer::{CertifiedCopyResult, Signer, SignerSelf, SignerTermsAcceptance, SignerType};
+pub use signer::{
+    CertifiedCopyResult, ParticipantRole, Signer, SignerSelf, SignerTermsAcceptance, SignerType,
+    SignerWorkflow,
+};
 pub use tag::Tag;
 pub use team::{
     MemberCredentials, OAuthGrantReach, Team, TeamMembersAdded, TeamMoveResult, TeamVisibility,

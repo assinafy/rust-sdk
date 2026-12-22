@@ -1,6 +1,6 @@
 //! Assignment (signature-request) endpoints.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -32,13 +32,22 @@ pub enum IdentityReviewDecision {
 }
 
 /// Body for `POST /documents/{id}/assignments/{id}/signers/{id}/identity-verification/review`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct IdentityReviewBody {
     /// Approval or rejection decision.
     pub decision: IdentityReviewDecision,
     /// Private reviewer note, never shown to signers or copy receivers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+impl std::fmt::Debug for IdentityReviewBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdentityReviewBody")
+            .field("decision", &self.decision)
+            .field("note", &self.note.as_ref().map(|_| "**redacted**"))
+            .finish()
+    }
 }
 
 impl IdentityReviewBody {
@@ -90,7 +99,9 @@ impl CreateAssignmentSigner {
         self
     }
 
-    /// Set the sequential signing step.
+    /// Set the sequential signing step. When using steps, number every signer
+    /// from 1 without gaps. Signers in one step act in parallel. A digital
+    /// certificate signer must have a step to themselves.
     pub fn step(mut self, step: u32) -> Self {
         self.step = Some(step);
         self
@@ -109,7 +120,13 @@ impl CreateAssignmentSigner {
     }
 }
 
-/// Optional controls for assignment creation.
+#[derive(Debug, Clone, Serialize)]
+struct Approver {
+    id: String,
+    verification_method: VerificationMethod,
+}
+
+/// Optional controls for assignment creation, pricing and scheduling.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct AssignmentCreateOptions {
@@ -120,6 +137,8 @@ pub struct AssignmentCreateOptions {
     /// Capacities keyed by signer ID; omitted signers use plain signing.
     pub signer_capacities: BTreeMap<String, SignerCapacity>,
     second_capacities: BTreeMap<String, (SignerCapacity, Vec<SignerCapacity>)>,
+    approvers: Vec<Approver>,
+    allow_handoff: Option<bool>,
     /// Require each signer to scroll to the end before signing.
     pub require_scroll_to_end: Option<bool>,
     /// Automatic email reminder cadence for assignment creation or scheduling.
@@ -143,6 +162,27 @@ pub enum ReminderFrequency {
 }
 
 impl AssignmentCreateOptions {
+    /// Add a workspace contact who must approve before signing starts.
+    /// Use Email or Whatsapp verification. Requires a paid plan.
+    pub fn approver(
+        mut self,
+        id: impl Into<String>,
+        verification_method: VerificationMethod,
+    ) -> Self {
+        self.approvers.push(Approver {
+            id: id.into(),
+            verification_method,
+        });
+        self
+    }
+
+    /// Let verified Email or Whatsapp signers transfer their pending documents
+    /// once at the original invitation prices. Off by default. Requires a paid plan.
+    pub fn allow_handoff(mut self, allow: bool) -> Self {
+        self.allow_handoff = Some(allow);
+        self
+    }
+
     /// Designate a signer's capacity on the certificate page.
     /// Replaces any previous capacity configured for this signer.
     pub fn sign_as(mut self, id: impl Into<String>, capacity: SignerCapacity) -> Self {
@@ -202,6 +242,57 @@ pub(crate) fn validate_credit_ceiling(ceiling: Option<f64>) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn validate_transfer(document_ids: &[String], reason: &str) -> Result<()> {
+    if document_ids.is_empty() || document_ids.iter().any(|id| id.trim().is_empty()) {
+        return Err(Error::Validation(
+            "provide the pending document IDs in order".into(),
+        ));
+    }
+    if reason.trim().is_empty() || reason.chars().count() > 255 {
+        return Err(Error::Validation(
+            "reason must contain 1–255 characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Sender's selection for replacing a pending participant.
+#[derive(Clone, Serialize)]
+pub struct ReplaceSignerBody {
+    document_ids: Vec<String>,
+    signer_id: String,
+    reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_total_credits: Option<f64>,
+}
+
+impl ReplaceSignerBody {
+    /// Preserve the document order from [`AssignmentsApi::replacement_preview`].
+    /// The signer ID names the new workspace contact.
+    pub fn new<I, S>(
+        document_ids: I,
+        signer_id: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            document_ids: document_ids.into_iter().map(Into::into).collect(),
+            signer_id: signer_id.into(),
+            reason: reason.into(),
+            max_total_credits: None,
+        }
+    }
+
+    /// Limit what the new invitation may cost.
+    pub fn max_total_credits(mut self, credits: f64) -> Self {
+        self.max_total_credits = Some(credits);
+        self
+    }
 }
 
 /// Enforce the 2000-character limit shared by every decline route.
@@ -458,6 +549,26 @@ fn apply_assignment_signers(
     options: &AssignmentCreateOptions,
 ) -> Result<()> {
     let signers = body.signers.as_deref().unwrap_or_default();
+    if let Some(allow) = options.allow_handoff {
+        payload["allow_handoff"] = allow.into();
+    }
+    if !options.approvers.is_empty() {
+        let mut ids = HashSet::new();
+        for approver in &options.approvers {
+            if approver.id.trim().is_empty() || !ids.insert(approver.id.trim().to_ascii_lowercase())
+            {
+                return Err(Error::Validation(
+                    "approvers require distinct contact IDs".into(),
+                ));
+            }
+            if !matches!(approver.verification_method.as_str(), "Email" | "Whatsapp") {
+                return Err(Error::Validation(
+                    "approvers require Email or Whatsapp verification".into(),
+                ));
+            }
+        }
+        payload["approvers"] = serde_json::to_value(&options.approvers)?;
+    }
     apply_signer_options(
         payload,
         signers.iter().map(|s| s.id.as_str()),
@@ -531,33 +642,46 @@ fn validate_create_assignment(body: &CreateAssignmentBody) -> Result<()> {
         .signers
         .iter()
         .flatten()
-        .any(|signer| signer.id.is_empty())
+        .any(|signer| signer.id.trim().is_empty())
     {
         return Err(Error::Config(
             "every assignment signer must have an id".into(),
         ));
     }
-    // A collect assignment may leave signers out: they come from its placed fields.
-    let collect_entries = body.method == AssignmentMethod::Collect
-        && body.entries.iter().any(|entry| !entry.fields.is_empty());
-    if !has_signers(body) && !collect_entries {
+    validate_signer_methods(body)?;
+    if body.method == AssignmentMethod::Collect {
+        // A collect assignment may leave signers out: they come from its placed fields.
+        if !body.entries.iter().any(|entry| !entry.fields.is_empty()) {
+            return Err(Error::Config(
+                "a collect assignment requires at least one placed field".into(),
+            ));
+        }
+    } else if !has_signers(body) {
         return Err(Error::Config(
             "assignment creation requires at least one signer".into(),
         ));
     }
-    validate_signer_methods(body)
+    Ok(())
 }
 
 fn validate_signer_methods(body: &CreateAssignmentBody) -> Result<()> {
+    let mut certificate_by_step = BTreeMap::new();
     for signer in body.signers.iter().flatten() {
-        if body.method == AssignmentMethod::Collect
-            && signer
-                .verification_method
-                .as_ref()
-                .is_some_and(|m| m.as_str() == "DigitalCertificate")
-        {
+        let certificate = signer
+            .verification_method
+            .as_ref()
+            .is_some_and(|m| m.as_str() == "DigitalCertificate");
+        if body.method == AssignmentMethod::Collect && certificate {
             return Err(Error::Validation(
                 DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE.into(),
+            ));
+        }
+        if certificate_by_step
+            .insert(signer.step.unwrap_or(1), certificate)
+            .is_some_and(|previous| previous || certificate)
+        {
+            return Err(Error::Validation(
+                "a digital certificate signer must be alone in their signing step".into(),
             ));
         }
         validate_notification(
@@ -877,11 +1001,13 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// `POST /documents/{document_id}/assignments`. Embedded signers require
     /// Email or Whatsapp verification and the account's Embed feature.
+    /// All approvers must approve before the first signing step. Rejection stops
+    /// the document. Approvers do not count as signers.
     ///
     /// # Request payload
     ///
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"require_scroll_to_end":true,"reminder":"weekly","max_total_credits":1.5}
+    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":false,"require_scroll_to_end":true,"reminder":"weekly","max_total_credits":1.5}
     /// ```
     ///
     /// # Response payload
@@ -946,7 +1072,7 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Request payload
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer_1","sign_as":"Party"},{"id":"signer_1","sign_as":"Witness"}]}
+    /// {"method":"virtual","signers":[{"id":"signer_1","sign_as":"Party"},{"id":"signer_1","sign_as":"Witness"}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":true}
     /// ```
     ///
     /// # Response payload
@@ -976,6 +1102,73 @@ impl<'a> AssignmentsApi<'a> {
         let mut payload = serde_json::to_value(payload)?;
         apply_assignment_signers(&mut payload, body, options)?;
         let req = self.http.request(Method::POST, &path)?.json(&payload);
+        self.http.send_envelope(req).await
+    }
+
+    fn replacement_path(&self, document_id: &str, signer_id: &str) -> Result<String> {
+        self.http.path(&[
+            "documents",
+            document_id,
+            "signers",
+            signer_id,
+            "replacement",
+        ])
+    }
+
+    /// Preview a sender replacement, including pending documents in order,
+    /// required channels and invitation credits.
+    /// `GET /documents/{documentId}/signers/{signerId}/replacement`.
+    ///
+    /// # Request payload
+    /// No body or query parameters. Use the current participant's ID in the path.
+    ///
+    /// # Response payload
+    /// Only the envelope is shown. The API leaves the preview field names
+    /// unspecified, so the SDK preserves the entire JSON value in `data`.
+    /// ```json
+    /// {"status":200,"message":"","data":{}}
+    /// ```
+    pub async fn replacement_preview(
+        &self,
+        document_id: &str,
+        signer_id: &str,
+    ) -> Result<serde_json::Value> {
+        let path = self.replacement_path(document_id, signer_id)?;
+        let req = self.http.request_workspace(Method::GET, &path)?;
+        self.http.send_envelope(req).await
+    }
+
+    /// Replace a pending participant with a workspace contact, preserving
+    /// existing signatures and fields.
+    /// `POST /documents/{documentId}/signers/{signerId}/replacement`.
+    /// On 409, get a new preview and confirm the change before submitting again.
+    ///
+    /// # Request payload
+    /// The current signer goes in the path, the replacement in the body.
+    /// ```json
+    /// {"document_ids":["doc_1"],"signer_id":"signer_2","reason":"New representative","max_total_credits":0}
+    /// ```
+    /// # Response payload
+    /// HTTP 200 confirms replacement. The SDK returns the server's `data` unchanged.
+    /// Its shape is unspecified. This example shows an empty result.
+    /// ```json
+    /// {"status":200,"message":"","data":null}
+    /// ```
+    pub async fn replace_signer(
+        &self,
+        document_id: &str,
+        signer_id: &str,
+        body: &ReplaceSignerBody,
+    ) -> Result<serde_json::Value> {
+        validate_transfer(&body.document_ids, &body.reason)?;
+        validate_credit_ceiling(body.max_total_credits)?;
+        if body.signer_id.trim().is_empty() {
+            return Err(Error::Validation(
+                "a replacement contact ID is required".into(),
+            ));
+        }
+        let path = self.replacement_path(document_id, signer_id)?;
+        let req = self.http.request_workspace(Method::POST, &path)?.json(body);
         self.http.send_envelope(req).await
     }
 
@@ -1187,12 +1380,12 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Request payload
     /// ```json
-    /// {"send_at":"2026-12-01T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"reminder":"weekly","max_total_credits":0}
+    /// {"send_at":"2027-01-02T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":true,"reminder":"weekly","max_total_credits":0}
     /// ```
     ///
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2026-12-01T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-11-24T12:00:00Z","processed_at":null}}
+    /// {"status":200,"message":"","data":{"resource":"scheduled_send","id":"scheduled_123","type":"assignment","document_ids":["document_123"],"status":"pending","send_at":"2027-01-02T12:00:00Z","next_attempt_at":null,"assignment_id":null,"envelope_id":null,"failure_reason":null,"created_at":"2026-12-22T12:00:00Z","processed_at":null}}
     /// ```
     pub async fn schedule(
         &self,
@@ -1602,11 +1795,42 @@ mod tests {
             .clone()
             .entries(vec![AssignmentEntry::new("page", vec![])]);
         assert!(validate_create_assignment(&empty).is_err());
+        assert!(
+            validate_create_assignment(&CreateAssignmentBody::new(
+                AssignmentMethod::Collect,
+                ["signer-id"]
+            ))
+            .is_err()
+        );
         let placed = collect.entries(vec![AssignmentEntry::new(
             "page",
             vec![AssignmentField::new("signer-id", "field-id")],
         )]);
         assert!(validate_create_assignment(&placed).is_ok());
+    }
+
+    #[test]
+    fn digital_certificate_needs_its_own_step_in_either_order() {
+        let certificate = CreateAssignmentSigner::new("a")
+            .verification_method(VerificationMethod::DigitalCertificate);
+        let email = CreateAssignmentSigner::new("b");
+        for signers in [
+            [certificate.clone(), email.clone()],
+            [email.clone().step(1), certificate.clone().step(1)],
+        ] {
+            let body = CreateAssignmentBody::from_signers(AssignmentMethod::Virtual, signers);
+            assert!(matches!(
+                validate_signer_methods(&body),
+                Err(Error::Validation(_))
+            ));
+        }
+        for signers in [
+            [certificate.step(1), email.clone().step(2)],
+            [email, CreateAssignmentSigner::new("c")],
+        ] {
+            let body = CreateAssignmentBody::from_signers(AssignmentMethod::Virtual, signers);
+            assert!(validate_create_assignment(&body).is_ok());
+        }
     }
 
     #[test]

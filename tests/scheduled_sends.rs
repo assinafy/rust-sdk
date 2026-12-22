@@ -1,6 +1,8 @@
 mod common;
 
-use assinafy::models::{AssignmentMethod, ScheduledSend, ScheduledSendStatus, SignerCapacity};
+use assinafy::models::{
+    AssignmentMethod, ScheduledSend, ScheduledSendStatus, SignerCapacity, VerificationMethod,
+};
 use assinafy::resources::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, CreateAssignmentBody,
     CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, ReminderFrequency,
@@ -442,6 +444,9 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
     ]);
     let options = AssignmentCreateOptions::default()
         .sign_in_two_capacities("a", Sign, Witness, [Witness, Sign])
+        .approver("first", VerificationMethod::Email)
+        .approver("second", VerificationMethod::Whatsapp)
+        .allow_handoff(false)
         .embedded_signer("a")
         .sign_as("b", Witness)
         .require_scroll_to_end(true);
@@ -474,6 +479,14 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
             }
         }
         let payload = server.join().unwrap().body;
+        assert_eq!(payload["allow_handoff"], false);
+        assert_eq!(
+            payload["approvers"],
+            json!([
+                {"id":"first","verification_method":"Email"},
+                {"id":"second","verification_method":"Whatsapp"}
+            ])
+        );
         assert_eq!(
             payload["signers"][0],
             json!({"id":"a","embedded":true,"sign_as":"Sign"})
@@ -534,6 +547,7 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
         .max_total_credits(1.0);
         let req = api
             .create(body)
+            .allow_handoff(true)
             .sign_as("a", SignerCapacity::Witness)
             .reminder(ReminderFrequency::Weekly);
         match operation {
@@ -549,6 +563,7 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
         }
         let payload = server.join().unwrap().body;
         assert_eq!(payload["signers"], json!([{"id":"a","sign_as":"Witness"}]));
+        assert_eq!(payload["allow_handoff"], true);
         assert_eq!(payload["reminder"], "weekly");
         assert_eq!(
             payload.get("max_total_credits").is_some(),

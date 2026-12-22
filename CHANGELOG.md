@@ -4,6 +4,21 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.18.0] - 2026-12-22
+
+### Added
+
+- Assignments support approval before signing. Verified participants can read
+  their role, approve a document or transfer pending documents once.
+- Assignments and envelopes carry handoff settings through pricing, creation
+  and scheduling. Senders can preview and replace a pending signer.
+
+### Changed
+
+- Assignment requests reject shared digital certificate steps. Creating or
+  scheduling a collect assignment requires at least one placed field.
+- Identity review debug output omits reviewer notes and evidence.
+
 ## [3.17.0] - 2026-12-18
 
 ### Added

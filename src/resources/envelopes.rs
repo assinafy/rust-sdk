@@ -330,19 +330,29 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Default)]
+struct EnvelopeOptions {
+    reminder: Option<ReminderFrequency>,
+    capacities: BTreeMap<String, SignerCapacity>,
+    allow_handoff: Option<bool>,
+}
+
 fn envelope_payload(
     body: &CreateEnvelopeBody,
-    reminder: Option<ReminderFrequency>,
-    capacities: &BTreeMap<String, SignerCapacity>,
+    options: &EnvelopeOptions,
 ) -> Result<serde_json::Value> {
+    body.validate()?;
     let mut payload = serde_json::to_value(body)?;
     super::assignments::apply_signer_options(
         &mut payload,
         body.signers.iter().map(|s| s.id.as_str()),
-        capacities,
+        &options.capacities,
         &[],
     )?;
-    if let Some(reminder) = reminder {
+    if let Some(allow) = options.allow_handoff {
+        payload["allow_handoff"] = allow.into();
+    }
+    if let Some(reminder) = options.reminder {
         payload["reminder"] = serde_json::to_value(reminder)?;
     }
     Ok(payload)
@@ -458,7 +468,7 @@ impl<'a> EnvelopesApi<'a> {
         body: &CreateEnvelopeBody,
         send_at: impl Into<super::ScheduledSendTime>,
     ) -> Result<crate::models::ScheduledSend> {
-        self.schedule_inner(body, send_at.into(), None, &BTreeMap::new())
+        self.schedule_inner(body, send_at.into(), &EnvelopeOptions::default())
             .await
     }
 
@@ -480,20 +490,25 @@ impl<'a> EnvelopesApi<'a> {
         send_at: impl Into<super::ScheduledSendTime>,
         reminder: ReminderFrequency,
     ) -> Result<crate::models::ScheduledSend> {
-        self.schedule_inner(body, send_at.into(), Some(reminder), &BTreeMap::new())
-            .await
+        self.schedule_inner(
+            body,
+            send_at.into(),
+            &EnvelopeOptions {
+                reminder: Some(reminder),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     async fn schedule_inner(
         &self,
         body: &CreateEnvelopeBody,
         send_at: super::ScheduledSendTime,
-        reminder: Option<ReminderFrequency>,
-        capacities: &BTreeMap<String, SignerCapacity>,
+        options: &EnvelopeOptions,
     ) -> Result<crate::models::ScheduledSend> {
-        body.validate()?;
         validate_credit_ceiling(body.max_total_credits)?;
-        let mut payload = envelope_payload(body, reminder, capacities)?;
+        let mut payload = envelope_payload(body, options)?;
         payload["send_at"] = serde_json::to_value(send_at)?;
         let path = self
             .http
@@ -569,8 +584,7 @@ impl<'a> EnvelopesApi<'a> {
             api: self,
             body,
             idempotency_key: None,
-            reminder: None,
-            capacities: BTreeMap::new(),
+            options: EnvelopeOptions::default(),
         }
     }
 
@@ -589,7 +603,8 @@ impl<'a> EnvelopesApi<'a> {
     /// {"status":200,"message":"","data":{"documents":1,"credits":0,"needs_extra_document":false,"extra_document_cost":1,"total_credits":0,"breakdown":[],"document_balance":10,"credit_balance":10,"has_sufficient_resources":true,"blocking_reason":null,"message":null}}
     /// ```
     pub async fn estimate_cost(&self, body: &CreateEnvelopeBody) -> Result<CostEstimate> {
-        self.estimate_cost_inner(body, None, &BTreeMap::new()).await
+        self.estimate_cost_inner(body, &EnvelopeOptions::default())
+            .await
     }
 
     /// Estimate envelope creation with automatic reminders
@@ -610,18 +625,22 @@ impl<'a> EnvelopesApi<'a> {
         body: &CreateEnvelopeBody,
         reminder: ReminderFrequency,
     ) -> Result<CostEstimate> {
-        self.estimate_cost_inner(body, Some(reminder), &BTreeMap::new())
-            .await
+        self.estimate_cost_inner(
+            body,
+            &EnvelopeOptions {
+                reminder: Some(reminder),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     async fn estimate_cost_inner(
         &self,
         body: &CreateEnvelopeBody,
-        reminder: Option<ReminderFrequency>,
-        capacities: &BTreeMap<String, SignerCapacity>,
+        options: &EnvelopeOptions,
     ) -> Result<CostEstimate> {
-        body.validate()?;
-        let mut payload = envelope_payload(body, reminder, capacities)?;
+        let mut payload = envelope_payload(body, options)?;
         if let Some(fields) = payload.as_object_mut() {
             fields.remove("max_total_credits");
         }
@@ -883,14 +902,21 @@ pub struct CreateEnvelopeRequest<'a> {
     api: &'a EnvelopesApi<'a>,
     body: CreateEnvelopeBody,
     idempotency_key: Option<String>,
-    reminder: Option<ReminderFrequency>,
-    capacities: BTreeMap<String, SignerCapacity>,
+    options: EnvelopeOptions,
 }
 
 impl CreateEnvelopeRequest<'_> {
+    /// Allow a verified Email or Whatsapp signer to transfer all remaining
+    /// eligible documents once. One invitation is charged at the original
+    /// channel price. Off by default. Requires a paid plan.
+    pub fn allow_handoff(mut self, allow: bool) -> Self {
+        self.options.allow_handoff = Some(allow);
+        self
+    }
+
     /// Set a signer's capacity on every document, including later additions.
     pub fn sign_as(mut self, id: impl Into<String>, capacity: SignerCapacity) -> Self {
-        self.capacities.insert(id.into(), capacity);
+        self.options.capacities.insert(id.into(), capacity);
         self
     }
 
@@ -899,7 +925,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
+    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
     /// ```
     /// # Response payload
     /// ```json
@@ -907,7 +933,7 @@ impl CreateEnvelopeRequest<'_> {
     /// ```
     pub async fn estimate_cost(&self) -> Result<CostEstimate> {
         self.api
-            .estimate_cost_inner(&self.body, self.reminder, &self.capacities)
+            .estimate_cost_inner(&self.body, &self.options)
             .await
     }
 
@@ -916,7 +942,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
+    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
     /// ```
     /// # Response payload
     /// ```json
@@ -932,7 +958,7 @@ impl CreateEnvelopeRequest<'_> {
             ));
         }
         self.api
-            .schedule_inner(&self.body, send_at.into(), self.reminder, &self.capacities)
+            .schedule_inner(&self.body, send_at.into(), &self.options)
             .await
     }
 
@@ -949,7 +975,7 @@ impl CreateEnvelopeRequest<'_> {
 
     /// Send automatic email reminders to signers who have not signed.
     pub fn reminder(mut self, reminder: ReminderFrequency) -> Self {
-        self.reminder = Some(reminder);
+        self.options.reminder = Some(reminder);
         self
     }
 
@@ -961,17 +987,16 @@ impl CreateEnvelopeRequest<'_> {
     /// # Request payload
     /// Optional `Idempotency-Key` header, plus:
     /// ```json
-    /// {"name":"Contract","signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
+    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
     /// ```
     /// # Response payload
     /// ```json
     /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"Contract 1.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":1},"signing_urls":[{"signer_id":"signer_1","url":"https://app.example.invalid/sign/103033c950d865a248a11c5cf96c","embedded":false}],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn send(self) -> Result<DocumentEnvelope> {
-        self.body.validate()?;
         validate_credit_ceiling(self.body.max_total_credits)?;
         let path = self.api.path(&[])?;
-        let payload = envelope_payload(&self.body, self.reminder, &self.capacities)?;
+        let payload = envelope_payload(&self.body, &self.options)?;
         let mut req = self
             .api
             .http

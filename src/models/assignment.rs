@@ -186,7 +186,8 @@ pub struct SignerNotificationHistory {
 pub enum SignerCapacity {
     /// Plain signing, the default.
     Sign,
-    /// Approval.
+    /// Approval on the certificate. For review before signing, use
+    /// [`approver`](crate::resources::AssignmentCreateOptions::approver).
     Approve,
     /// Acknowledgement.
     Acknowledge,

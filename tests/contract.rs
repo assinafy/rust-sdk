@@ -180,7 +180,7 @@ async fn account_identity_review_reads_evidence_and_sends_explicit_decisions() {
         "checks":[{"name":"name", "result":"review", "score":0.52, "reasons":["FUTURE_REASON"]}],
         "images":["document_front", "document_back", "document_pdf", "face"],
         "ruleset_version":"rules", "evidence_sha256":null,
-        "reviewed_by":null, "reviewed_at":null, "review_note":null, "completed_at":null
+        "reviewed_by":null, "reviewed_at":null, "review_note":"sentinel-private", "completed_at":null
     });
     let path = "/v1/documents/document/assignments/assignment/signers/signer/identity-verification";
     let (client, server) = mock(evidence.clone());
@@ -191,6 +191,10 @@ async fn account_identity_review_reads_evidence_and_sends_explicit_decisions() {
         .await
         .unwrap();
     assert_eq!(review.status, IdentityVerificationStatus::InReview);
+    let debug = format!("{review:?}");
+    assert!(!debug.contains("sentinel-private"));
+    assert!(!debug.contains("Maria Silva"));
+    assert!(!debug.contains("document_front"));
     assert_eq!(serde_json::to_value(review).unwrap(), evidence);
     assert_workspace(&server.join().unwrap(), "GET", path);
 
@@ -200,6 +204,7 @@ async fn account_identity_review_reads_evidence_and_sends_explicit_decisions() {
     ] {
         let (client, server) = mock(json!({"id":"verification", "status":"Approved"}));
         let body = IdentityReviewBody::new(decision).note("Identity checked");
+        assert!(!format!("{body:?}").contains("Identity checked"));
         client
             .with_auth(Auth::Bearer("sentinel-workspace-token".into()))
             .assignments()

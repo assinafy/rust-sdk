@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.17"
+assinafy = "3.18"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -73,10 +73,10 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 1. Create or reuse signers with `signers(account).create(...)`; provide the contact required by the selected channel and `government_id` when needed.
 2. Upload a PDF, DOC, DOCX or ODT file (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
 3. Persist IDs and poll `documents().get(...)` with a deadline. For uploads, wait for `metadata_ready`. Template sends create the assignment in the background. Skip steps 4–5 for those, wait for `pending_signature`, and stop on `failed`.
-4. Add tags by **name**, place fields, and call `assignments().estimate_cost(...)`.
-5. Create a `Virtual` or `Collect` assignment. Do not repeat document or assignment creation after an uncertain response.
-6. The API sends invitations. An email URL opens a resend page. WhatsApp-only and embedded signers have no link in the response. With the signer’s access code, confirm virtual signer data with `confirm_data_only(...)`, record terms acceptance with `accept_terms_with_result()`, complete the required verification, and sign. For virtual signing use `sign(document_id, assignment_id, [])`.
-7. Await a verified webhook or bounded polling; then download `ArtifactName::Certificated`, `Pades`, `CertificatePage`, or `Bundle`.
+4. Add tags by **name**. Choose `Virtual` or place at least one field per signer for `Collect`. Give each certificate signer a separate step. Call `assignments().estimate_cost_with_options(...)` and check `has_sufficient_resources` and `total_credits`.
+5. Call `create_with_options(...)` with the same body and options. Save the assignment ID. If the outcome is uncertain, read the document before attempting another send.
+6. The API sends invitations. An email URL opens a resend page. WhatsApp-only and embedded signers have no link in the response. With the participant’s access code, confirm virtual signer data with `confirm_data_only(...)`, record terms acceptance with `accept_terms_with_result()` and complete verification. Follow the participant’s role below. For virtual signing use `sign(document_id, assignment_id, [])`.
+7. Await a verified webhook or poll with a deadline. Once the document is `certificated`, use `documents().download_artifact(...)` with `ArtifactName::Certificated`, `Pades`, `CertificatePage` or `Bundle`.
 8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Use `delete_if_unassigned(...)` for an atomic no-assignment guard. Cancel an envelope's document through the envelope.
 
 Allowed verification/notification pairs:
@@ -89,6 +89,14 @@ Allowed verification/notification pairs:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` or `Whatsapp` | Hosted document/face capture with explicit consent. |
 
 Use exactly one notification channel. Missing verification/notification defaults or is inferred by the API. `DigitalCertificate` is rejected locally on `Collect`; template certificate roles cannot have placed signer fields. Estimate costs before creation because plan gates and pricing vary.
+
+### Approvals, handoff and replacement
+
+On paid plans, add reviewers with `AssignmentCreateOptions::default().approver(id, VerificationMethod::Email)`. Each needs a distinct contact and Email or Whatsapp verification. Keep at least one signer. Everyone must approve before signing begins. A rejection stops the document.
+
+After verification, read `signer_self().workflow()`. A `ParticipantRole::Approver` reviews the document and chooses `approve(None)` or `decline(document, assignment, reason)`. Pass `Some(true)` only after scrolling to the end. A `ParticipantRole::Signer` signs or, when `handoff` is present, can transfer once using `handoff(&body)` with a `HandoffBody`. Enable this on assignment options or the envelope request with `.allow_handoff(true)`. Original channel prices apply and the old pending links expire.
+
+To replace a pending signer as the sender, call `assignments().replacement_preview(document, current)`. Confirm the contacts, document order and credits, then pass a `ReplaceSignerBody` with the new contact and reason to `replace_signer`. After a 409, refresh the preview or workflow and request confirmation again.
 
 ### Signing capacities and scrolling
 

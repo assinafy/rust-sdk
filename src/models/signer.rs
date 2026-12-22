@@ -114,6 +114,41 @@ pub struct SignerSelf {
     pub verification_method: Option<super::VerificationMethod>,
 }
 
+/// Action available to a verified participant in the current workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ParticipantRole {
+    /// Sign the assigned items.
+    Signer,
+    /// Review the document before signing starts.
+    Approver,
+    /// A future role. Do not assume it grants signing or approval rights.
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// Verified participant's role and current transfer scope.
+#[derive(Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SignerWorkflow {
+    /// Role for this request, independent of the signer's certificate capacity.
+    pub role: ParticipantRole,
+    /// Current transfer scope, or `None` when transfer is unavailable.
+    /// Preserve the pending document order and required contact channels.
+    #[serde(default)]
+    pub handoff: Option<serde_json::Value>,
+}
+
+impl std::fmt::Debug for SignerWorkflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignerWorkflow")
+            .field("role", &self.role)
+            .field("handoff", &self.handoff.as_ref().map(|_| "**redacted**"))
+            .finish()
+    }
+}
+
 /// Availability and delivery result of a certified-copy resend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]

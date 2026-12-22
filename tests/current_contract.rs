@@ -585,3 +585,25 @@ async fn signer_channels_and_embedded_methods_are_checked_before_sending() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn approvers_need_distinct_contacts_and_otp_verification() {
+    use assinafy::models::VerificationMethod::{DigitalCertificate, Email, Whatsapp};
+    let client = validation_client();
+    let body = CreateAssignmentBody::new(AssignmentMethod::Virtual, ["signer"]);
+    for opts in [
+        AssignmentCreateOptions::default().approver(" ", Email),
+        AssignmentCreateOptions::default().approver("reviewer", DigitalCertificate),
+        AssignmentCreateOptions::default()
+            .approver("reviewer", Email)
+            .approver("Reviewer ", Whatsapp),
+    ] {
+        assert!(matches!(
+            client
+                .assignments()
+                .estimate_cost_with_options("doc", &body, &opts)
+                .await,
+            Err(Error::Validation(_))
+        ));
+    }
+}

@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.17"
+assinafy = "3.18"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -73,10 +73,10 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 1. Crie ou reutilize signatários com `signers(account).create(...)`; informe o contato do canal escolhido e `government_id` quando necessário.
 2. Envie PDF, DOC, DOCX ou ODT (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
 3. Salve os IDs e consulte `documents().get(...)` com prazo limite. Para uploads, aguarde `metadata_ready`. No envio por template, a API cria a solicitação de assinatura em segundo plano. Pule as etapas 4 e 5, aguarde `pending_signature` e interrompa o fluxo se receber `failed`.
-4. Adicione tags por **nome**, posicione campos e chame `assignments().estimate_cost(...)`.
-5. Crie assignment `Virtual` ou `Collect`. Não repita criação de documento ou assignment após resposta incerta.
-6. A API envia os convites. A URL de email abre uma página para pedir o reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do signatário, confirme os dados na assinatura virtual com `confirm_data_only(...)`, registre o aceite dos termos com `accept_terms_with_result()`, conclua a verificação exigida e assine. Para assinatura virtual use `sign(document_id, assignment_id, [])`.
-7. Aguarde webhook verificado ou polling limitado; baixe `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
+4. Adicione tags por **nome**. Escolha `Virtual` ou posicione pelo menos um campo por signatário em `Collect`. Reserve uma etapa exclusiva para cada signatário com certificado digital. Chame `assignments().estimate_cost_with_options(...)` e confira `has_sufficient_resources` e `total_credits`.
+5. Chame `create_with_options(...)` com o mesmo corpo e as mesmas opções. Guarde o ID da solicitação. Se o resultado for incerto, consulte o documento antes de tentar outro envio.
+6. A API envia os convites. A URL de email abre uma página para pedir o reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do participante, confirme os dados na assinatura virtual com `confirm_data_only(...)`, registre o aceite dos termos com `accept_terms_with_result()` e conclua a verificação. Siga o fluxo do participante abaixo. Para assinatura virtual use `sign(document_id, assignment_id, [])`.
+7. Aguarde um webhook verificado ou consulte o documento com prazo limite. Quando o estado for `certificated`, use `documents().download_artifact(...)` com `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
 8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Use `delete_if_unassigned(...)` como proteção atômica contra assignments. Cancele documentos de envelope pelo envelope.
 
 Pares permitidos de verificação/notificação:
@@ -89,6 +89,14 @@ Pares permitidos de verificação/notificação:
 | `VerificationMethod::id_document_face_match_basic()` | `Email` ou `Whatsapp` | Captura hospedada de documento/face com consentimento explícito. |
 
 Use exatamente um canal de notificação. Verificação/notificação ausente usa padrão ou é inferida pela API. `DigitalCertificate` é rejeitado localmente em `Collect`; papéis de certificado em templates não podem ter campos posicionados do signatário. Estime antes da criação porque planos e preços variam.
+
+### Aprovação, transferência e substituição
+
+Em planos pagos, adicione aprovadores com `AssignmentCreateOptions::default().approver(id, VerificationMethod::Email)`. Use contatos distintos e verificação por Email ou Whatsapp. Mantenha pelo menos um signatário. Todos os aprovadores precisam aprovar antes da primeira assinatura. Uma recusa interrompe o processo.
+
+Após a verificação, consulte `signer_self().workflow()`. Quem recebe `ParticipantRole::Approver` analisa o documento e escolhe `approve(None)` ou `decline(document, assignment, reason)`. Passe `Some(true)` somente após a rolagem até o fim. Quem recebe `ParticipantRole::Signer` assina ou, se houver `handoff`, pode transferir uma vez com `handoff(&body)` e um `HandoffBody`. Ative a transferência nas opções da solicitação ou do envelope com `.allow_handoff(true)`. Aplicam-se os preços dos canais originais e os links pendentes antigos expiram.
+
+Para substituir um signatário pendente como remetente, chame `assignments().replacement_preview(document, current)`. Confira os contatos, a ordem dos documentos e os créditos. Passe um `ReplaceSignerBody` com o novo contato e o motivo a `replace_signer`. Em caso de 409, consulte novamente a prévia ou o fluxo e peça nova confirmação.
 
 ### Qualificações e rolagem
 

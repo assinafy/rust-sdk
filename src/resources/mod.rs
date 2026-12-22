@@ -85,7 +85,7 @@ pub use assignments::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, AssignmentsApi,
     CreateAssignmentBody, CreateAssignmentSigner, DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE,
     EstimateAssignmentCostBody, IdentityReviewBody, IdentityReviewDecision, ListAssignmentsRequest,
-    ReminderFrequency,
+    ReminderFrequency, ReplaceSignerBody,
 };
 pub use contracts::{
     ContractsApi, ListContractsRequest, RenewContractBody, TerminateContractBody,
@@ -110,7 +110,7 @@ pub use oauth::{
 pub use public::{PublicApi, SendTokenBody, SendTokenResult};
 pub use scheduled_sends::{ListScheduledSendsRequest, ScheduledSendTime, ScheduledSendsApi};
 pub use signer_self::{
-    ConfirmSignerDataBody, DeclineMultipleDocumentsBody, ListSignerDocumentsRequest,
+    ConfirmSignerDataBody, DeclineMultipleDocumentsBody, HandoffBody, ListSignerDocumentsRequest,
     SignMultipleDocumentsBody, SignerSelfApi, VerifyCodeBody,
 };
 pub use signers::{CreateSignerBody, ListSignersRequest, SignersApi, UpdateSignerBody};

@@ -90,7 +90,8 @@ impl fmt::Debug for IdentityVerificationSession {
 ///
 /// While `InReview`, the signer can sign but document certification waits for
 /// approval. Evidence images are available only until the review is decided.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Debug output omits personal data, evidence and reviewer notes.
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SignerIdentityReview {
     /// Verification identifier.
@@ -143,6 +144,15 @@ pub struct SignerIdentityReview {
     /// Verification completion time (ISO-8601).
     #[serde(default)]
     pub completed_at: Option<String>,
+}
+
+impl fmt::Debug for SignerIdentityReview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignerIdentityReview")
+            .field("status", &self.status)
+            .field("evidence_available", &self.evidence_available)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Reason a provider sent an identity verification for account review.
