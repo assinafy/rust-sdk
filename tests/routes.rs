@@ -1025,6 +1025,7 @@ async fn transfer_errors_keep_the_http_status_and_reject_invalid_input_locally()
 async fn workflow_refusals_preserve_plan_and_verification_codes() {
     for (status, code, expected) in [
         ("400 Bad Request", "EmailVerificationRequired", 400),
+        ("400 Bad Request", "SignatureMissing", 400),
         ("403 Forbidden", "PlanRestricted", 403),
         ("410 Gone", "SignerAccessClosed", 410),
     ] {
@@ -1036,13 +1037,18 @@ async fn workflow_refusals_preserve_plan_and_verification_codes() {
                 .to_string()
                 .into_bytes(),
         );
-        let error = match expected {
-            403 => api_key(&client)
+        let error = match code {
+            "SignatureMissing" => signer(&client)
+                .signer_self()
+                .sign("doc", "assignment", [])
+                .await
+                .unwrap_err(),
+            "PlanRestricted" => api_key(&client)
                 .assignments()
                 .replacement_preview("doc", "current")
                 .await
                 .unwrap_err(),
-            410 => signer(&client)
+            "SignerAccessClosed" => signer(&client)
                 .signer_self()
                 .approve(None)
                 .await

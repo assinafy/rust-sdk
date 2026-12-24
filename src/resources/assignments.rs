@@ -130,6 +130,8 @@ struct Approver {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct AssignmentCreateOptions {
+    /// Case-sensitive key for one immediate assignment on this document.
+    pub idempotency_key: Option<String>,
     /// Maximum credits this request may spend.
     pub max_total_credits: Option<f64>,
     /// IDs of signers that should use embedded signing sessions.
@@ -141,6 +143,8 @@ pub struct AssignmentCreateOptions {
     allow_handoff: Option<bool>,
     /// Require each signer to scroll to the end before signing.
     pub require_scroll_to_end: Option<bool>,
+    /// Require a signature image for virtual signing, except with a digital certificate.
+    pub require_signature_image: Option<bool>,
     /// Automatic email reminder cadence for assignment creation or scheduling.
     pub reminder: Option<ReminderFrequency>,
 }
@@ -162,6 +166,15 @@ pub enum ReminderFrequency {
 }
 
 impl AssignmentCreateOptions {
+    /// Reuse this key to recover the assignment after a lost creation response.
+    /// Keys belong to a document and never expire. The API ignores an empty key
+    /// and ignores keys from OAuth clients lacking `documents:read`.
+    /// Estimates omit the key and scheduling rejects it.
+    pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
+    }
+
     /// Add a workspace contact who must approve before signing starts.
     /// Use Email or Whatsapp verification. Requires a paid plan.
     pub fn approver(
@@ -213,6 +226,14 @@ impl AssignmentCreateOptions {
     /// Ask the signing page to require scrolling on creation or scheduling.
     pub fn require_scroll_to_end(mut self, required: bool) -> Self {
         self.require_scroll_to_end = Some(required);
+        self
+    }
+
+    /// Require a saved or newly uploaded signature image when creating or
+    /// scheduling a request. Collect already requires one. Certificate signers
+    /// are exempt. Missing images cause `400 SignatureMissing` at signing time.
+    pub fn require_signature_image(mut self, required: bool) -> Self {
+        self.require_signature_image = Some(required);
         self
     }
 
@@ -484,6 +505,9 @@ fn assignment_payload(
     }
     if let Some(required) = options.require_scroll_to_end {
         payload["require_scroll_to_end"] = serde_json::json!(required);
+    }
+    if let Some(required) = options.require_signature_image {
+        payload["require_signature_image"] = required.into();
     }
     apply_assignment_signers(&mut payload, body, options)?;
     Ok(payload)
@@ -1004,16 +1028,23 @@ impl<'a> AssignmentsApi<'a> {
     /// All approvers must approve before the first signing step. Rejection stops
     /// the document. Approvers do not count as signers.
     ///
+    /// With a nonempty `Idempotency-Key`, repeating the request returns the
+    /// current assignment without sending or charging again, even if the body
+    /// changed. OAuth requires `documents:read` for this protection. If the
+    /// original request is still running (`409 IdempotencyKeyInUse`), wait
+    /// before trying the same key again. The SDK makes no automatic replay.
+    ///
     /// # Request payload
     ///
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":false,"require_scroll_to_end":true,"reminder":"weekly","max_total_credits":1.5}
+    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":false,"require_scroll_to_end":true,"require_signature_image":true,"reminder":"weekly","max_total_credits":1.5}
     /// ```
+    /// Optional header: `Idempotency-Key: unique-assignment-key`.
     ///
     /// # Response payload
     ///
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"assignment","signing_urls":[{"signer_id":"signer","url":null,"embedded":true}]}}
+    /// {"status":200,"message":"","data":{"resource":"assignment","id":"assignment","document_id":"document","created_at":"2026-12-24T12:00:00Z","sender_email":"user@example.invalid","method":"virtual","expires_at":null,"message":null,"copy_receivers":[],"signers":[{"id":"signer","full_name":"Maria Silva","completed":false,"notified":false,"verification_method":"Email","notification_methods":["Email"],"notification_history":[]}],"items":[{"id":"item","signer":{"id":"signer"},"field":{"id":"field","type":"virtual"},"completed":false}],"summary":{"signer_count":1,"completed_count":0,"signers":[{"id":"signer","completed":false}]},"signing_urls":[{"signer_id":"signer","url":null,"embedded":true}]}}
     /// ```
     pub async fn create_with_options<S: AsRef<str>>(
         &self,
@@ -1026,6 +1057,7 @@ impl<'a> AssignmentsApi<'a> {
             .http
             .path(&["documents", document_id.as_ref(), "assignments"])?;
         let req = self.http.request(Method::POST, &path)?.json(&payload);
+        let req = super::with_idempotency_key(req, options.idempotency_key.as_deref());
         self.http.send_data(req).await
     }
 
@@ -1068,7 +1100,8 @@ impl<'a> AssignmentsApi<'a> {
     /// Estimate an assignment with signer capacities
     /// (`POST /documents/{documentId}/assignments/estimate-cost`).
     /// The API checks signing steps and embedded eligibility. A contact signing
-    /// in two capacities is priced once. Reminders and credit ceilings are omitted.
+    /// in two capacities is priced once. Reminders, credit ceilings, scrolling,
+    /// signature image requirements and the idempotency key are omitted.
     ///
     /// # Request payload
     /// ```json
@@ -1376,11 +1409,12 @@ impl<'a> AssignmentsApi<'a> {
     /// 90 days ahead and any expiration at least two hours after it. One pending
     /// send is allowed per document. Poll `Client::scheduled_sends` for its result;
     /// a background failure records a reason and notifies the scheduling member.
-    /// Requires `documents:write` with OAuth. Never automatically retry creation.
+    /// Requires `documents:write` with OAuth. Scheduling has no idempotency key.
+    /// Never automatically retry creation.
     ///
     /// # Request payload
     /// ```json
-    /// {"send_at":"2027-01-02T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":true,"reminder":"weekly","max_total_credits":0}
+    /// {"send_at":"2027-01-02T12:00:00Z","method":"virtual","signers":[{"id":"signer_123","sign_as":"Witness"}],"require_signature_image":true}
     /// ```
     ///
     /// # Response payload
@@ -1394,6 +1428,11 @@ impl<'a> AssignmentsApi<'a> {
         options: &AssignmentCreateOptions,
         send_at: impl Into<super::ScheduledSendTime>,
     ) -> Result<ScheduledSend> {
+        if options.idempotency_key.is_some() {
+            return Err(Error::Validation(
+                "scheduling does not support idempotency keys".into(),
+            ));
+        }
         // The scheduled-send route requires `signers`; it refuses legacy `signer_ids`.
         if body.signers.as_ref().is_none_or(Vec::is_empty) {
             return Err(Error::Config(
@@ -1577,6 +1616,8 @@ impl<'a> AssignmentsApi<'a> {
     /// `POST /documents/{document_id}/assignments/{assignment_id}`.
     ///
     /// For virtual signing send an empty array after confirming signer data.
+    /// A `400 SignatureMissing` requires the signer to upload their image with
+    /// [`SignerSelfApi::upload_signature`](crate::resources::SignerSelfApi::upload_signature).
     /// For collect signing store both signature and initials first. Use
     /// [`Self::sign_with_values`] for checkboxes, JSON numbers and empty values.
     ///

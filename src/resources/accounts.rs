@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::http::{FilePart, HttpClient, IMAGE_TYPES};
 use crate::models::{
     Account, AccountAddress, AccountIdentity, AccountTheme, DocumentRetention,
-    DocumentRetentionSetting, DocumentStatsRow, HiddenDocument,
+    DocumentRetentionSetting, DocumentStatsRow, HiddenDocument, LogoMetadata,
 };
 use crate::pagination::Page;
 
@@ -447,10 +447,8 @@ impl<'a> AccountApi<'a> {
     ///   "signature_requests": 6,
     ///   "signature_requests_notification_email": 5,
     ///   "signature_requests_notification_whatsapp": 1,
-    ///   "signature_requests_notification_bypass": 0,
     ///   "signature_requests_verification_email": 5,
     ///   "signature_requests_verification_whatsapp": 1,
-    ///   "signature_requests_verification_bypass": 0,
     ///   "signature_requests_verification_digital_certificate": 0,
     ///   "signature_requests_viewed": 4,
     ///   "signature_requests_completed": 5,
@@ -494,7 +492,8 @@ impl<'a> AccountApi<'a> {
         self.http.send_download(req).await
     }
 
-    /// Upload or replace the account logo image.
+    /// Upload or replace the account logo image. This discards the metadata.
+    /// Use [`Self::upload_logo_with_result`] for the stored file version.
     ///
     /// `POST /accounts/{account_id}/logo` (multipart/form-data, `file` part).
     ///
@@ -520,15 +519,39 @@ impl<'a> AccountApi<'a> {
     /// # Response payload
     ///
     /// ```json
-    /// { "status": 200, "message": "" }
+    /// {"status":200,"message":"","data":{"mime_type":"image/png","version":1797361154,"updated_at":"2026-12-15T18:59:14Z"}}
     /// ```
     pub async fn upload_logo(&self, logo: UploadLogoRequest) -> Result<()> {
+        let req = self.logo_request(logo)?;
+        self.http.send_no_content(req).await
+    }
+
+    /// Upload a logo and return its stored version from `POST /accounts/{account_id}/logo`.
+    ///
+    /// # Request payload
+    /// Multipart form with one binary `file` part.
+    /// ```text
+    /// Content-Disposition: form-data; name="file"; filename="example.png"
+    /// Content-Type: image/png
+    ///
+    /// <file bytes>
+    /// ```
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{"mime_type":"image/png","version":1797361154,"updated_at":"2026-12-15T18:59:14Z"}}
+    /// ```
+    pub async fn upload_logo_with_result(&self, logo: UploadLogoRequest) -> Result<LogoMetadata> {
+        let req = self.logo_request(logo)?;
+        self.http.send_envelope(req).await
+    }
+
+    fn logo_request(&self, logo: UploadLogoRequest) -> Result<reqwest::RequestBuilder> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "logo"])?;
         let form = logo.0.into_form()?;
-        let req = self.http.request(Method::POST, &path)?.multipart(form);
-        self.http.send_no_content(req).await
+        Ok(self.http.request(Method::POST, &path)?.multipart(form))
     }
 
     /// Delete the account logo image.
@@ -542,7 +565,7 @@ impl<'a> AccountApi<'a> {
     /// # Response payload
     ///
     /// ```json
-    /// { "status": 200, "message": "" }
+    /// { "status": 200, "message": "", "data": [] }
     /// ```
     pub async fn delete_logo(&self) -> Result<()> {
         let path = self
@@ -564,6 +587,7 @@ partial_bool_update! {
         document_expiration_reset => "Enable or disable DocumentExpirationReset.",
         document_processing_failed => "Enable or disable DocumentProcessingFailed.",
         template_processing_failed => "Enable or disable TemplateProcessingFailed.",
+        signer_email_failed => "Notify the workspace when a signature request email cannot be delivered.",
         signer_whatsapp_failed => "Enable or disable SignerWhatsappFailed.",
         contract_renewal_notice => "Enable or disable ContractRenewalNotice.",
         contract_expiring => "Enable or disable ContractExpiring.",
@@ -748,7 +772,7 @@ impl AccountApi<'_> {
     /// No request body or query parameters.
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"editable":true,"owners_receive_all":false,"events":{"SignerViewed":false}}}
+    /// {"status":200,"message":"","data":{"editable":true,"owners_receive_all":false,"events":{"SignerViewed":false,"SignerEmailFailed":true}}}
     /// ```
     pub async fn notification_policy(&self) -> Result<crate::models::account::NotificationPolicy> {
         let path = self
@@ -761,11 +785,11 @@ impl AccountApi<'_> {
     /// `PUT /accounts/{account_id}/notification-policy`.
     /// # Request payload
     /// ```json
-    /// {"events":{"SignerViewed":false},"owners_receive_all":true}
+    /// {"events":{"SignerViewed":false,"SignerEmailFailed":true},"owners_receive_all":true}
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"editable":true,"owners_receive_all":true,"events":{"SignerViewed":false}}}
+    /// {"status":200,"message":"","data":{"editable":true,"owners_receive_all":true,"events":{"SignerViewed":false,"SignerEmailFailed":true}}}
     /// ```
     pub async fn update_notification_policy(
         &self,

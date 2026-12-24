@@ -127,24 +127,30 @@ async fn preferences_merge_only_supplied_fields_and_reject_empty_updates() {
     let r = server.join().unwrap();
     assert_request(&r, "PUT", "/v1/users/self/push-preferences", false);
     assert_eq!(r.body, json!({"SignerViewed":false}));
-    let (client, server) =
-        mock(json!({"editable":true,"owners_receive_all":true,"events":{"SignerViewed":false}}));
+    let (client, server) = mock(
+        json!({"editable":true,"owners_receive_all":true,"events":{"SignerViewed":false,"SignerEmailFailed":true}}),
+    );
     let policy = client
         .account("account")
         .update_notification_policy(
             &UpdateNotificationPolicyBody::new()
-                .events(UpdateNotificationPolicyEvents::new().signer_viewed(false))
+                .events(
+                    UpdateNotificationPolicyEvents::new()
+                        .signer_viewed(false)
+                        .signer_email_failed(true),
+                )
                 .owners_receive_all(true),
         )
         .await
         .unwrap();
     assert!(policy.editable);
     assert_eq!(policy.events.signer_viewed, Some(false));
+    assert_eq!(policy.events.signer_email_failed, Some(true));
     let r = server.join().unwrap();
     assert_request(&r, "PUT", "/v1/accounts/account/notification-policy", false);
     assert_eq!(
         r.body,
-        json!({"events":{"SignerViewed":false},"owners_receive_all":true})
+        json!({"events":{"SignerViewed":false,"SignerEmailFailed":true},"owners_receive_all":true})
     );
     let client = validation_client();
     assert!(matches!(

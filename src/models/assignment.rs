@@ -150,7 +150,9 @@ pub struct NotificationHistoryEntry {
     pub event: NotificationEvent,
     /// Delivery status.
     pub status: NotificationStatus,
-    /// Provider error code (when failed).
+    /// Reason for failed delivery: `MailboxFull`, `AddressNotFound`,
+    /// `AddressSuppressed`, `ContentRejected`, `MarkedAsSpam`, `NotOnWhatsapp`,
+    /// `RecipientRestricted`, `NotSent` or `Unknown`. Future codes are preserved.
     #[serde(default)]
     pub error_code: Option<String>,
     /// Provider error message (when failed).

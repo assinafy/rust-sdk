@@ -100,6 +100,20 @@ pub struct Account {
     pub created_at: Option<String>,
 }
 
+/// Stored logo metadata from `POST /accounts/{accountId}/logo`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct LogoMetadata {
+    /// Stored image MIME type, when available.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub mime_type: Option<String>,
+    /// Version assigned to the stored file.
+    pub version: u64,
+    /// ISO 8601 modification time, when available.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub updated_at: Option<String>,
+}
+
 /// Branding/theme information for an account.
 ///
 /// Returned by `GET /v1/accounts/{accountId}/theme`.
@@ -297,6 +311,9 @@ pub struct NotificationPolicyEvents {
     /// TemplateProcessingFailed notification.
     #[serde(rename = "TemplateProcessingFailed", default)]
     pub template_processing_failed: Option<bool>,
+    /// Notify the workspace when a signature request email cannot be delivered.
+    #[serde(rename = "SignerEmailFailed", default)]
+    pub signer_email_failed: Option<bool>,
     /// SignerWhatsappFailed notification.
     #[serde(rename = "SignerWhatsappFailed", default)]
     pub signer_whatsapp_failed: Option<bool>,

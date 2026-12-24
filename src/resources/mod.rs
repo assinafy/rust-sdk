@@ -127,6 +127,16 @@ pub use webhooks::{
     WebhookEndpointBody, WebhooksApi, verify_webhook_signature,
 };
 
+fn with_idempotency_key(
+    req: reqwest::RequestBuilder,
+    key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match key {
+        Some(key) => req.header("Idempotency-Key", key),
+        None => req,
+    }
+}
+
 /// `{"deleted": bool}` data returned by delete routes.
 #[derive(serde::Deserialize)]
 struct Deleted {

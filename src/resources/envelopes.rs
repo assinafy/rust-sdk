@@ -335,6 +335,7 @@ struct EnvelopeOptions {
     reminder: Option<ReminderFrequency>,
     capacities: BTreeMap<String, SignerCapacity>,
     allow_handoff: Option<bool>,
+    require_signature_image: Option<bool>,
 }
 
 fn envelope_payload(
@@ -351,6 +352,9 @@ fn envelope_payload(
     )?;
     if let Some(allow) = options.allow_handoff {
         payload["allow_handoff"] = allow.into();
+    }
+    if let Some(required) = options.require_signature_image {
+        payload["require_signature_image"] = required.into();
     }
     if let Some(reminder) = options.reminder {
         payload["reminder"] = serde_json::to_value(reminder)?;
@@ -914,6 +918,14 @@ impl CreateEnvelopeRequest<'_> {
         self
     }
 
+    /// Require a saved or newly uploaded signature image on all documents,
+    /// including later additions. Certificate signers are exempt. The setting
+    /// applies to estimates, immediate sends and schedules.
+    pub fn require_signature_image(mut self, required: bool) -> Self {
+        self.options.require_signature_image = Some(required);
+        self
+    }
+
     /// Set a signer's capacity on every document, including later additions.
     pub fn sign_as(mut self, id: impl Into<String>, capacity: SignerCapacity) -> Self {
         self.options.capacities.insert(id.into(), capacity);
@@ -925,7 +937,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
     /// ```
     /// # Response payload
     /// ```json
@@ -942,7 +954,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
     /// ```
     /// # Response payload
     /// ```json
@@ -987,7 +999,7 @@ impl CreateEnvelopeRequest<'_> {
     /// # Request payload
     /// Optional `Idempotency-Key` header, plus:
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
     /// ```
     /// # Response payload
     /// ```json
@@ -997,14 +1009,12 @@ impl CreateEnvelopeRequest<'_> {
         validate_credit_ceiling(self.body.max_total_credits)?;
         let path = self.api.path(&[])?;
         let payload = envelope_payload(&self.body, &self.options)?;
-        let mut req = self
+        let req = self
             .api
             .http
             .request_workspace(Method::POST, &path)?
             .json(&payload);
-        if let Some(key) = self.idempotency_key {
-            req = req.header("Idempotency-Key", key);
-        }
+        let req = super::with_idempotency_key(req, self.idempotency_key.as_deref());
         self.api.http.send_envelope(req).await
     }
 }

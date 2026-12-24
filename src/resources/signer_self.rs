@@ -876,6 +876,9 @@ impl<'a> SignerSelfApi<'a> {
     /// [`AssignmentsApi::sign`](crate::resources::AssignmentsApi::sign).
     ///
     /// For virtual signing send an empty array after confirming signer data.
+    /// If the sender requires an image and [`SignerSelf::has_signature`] is false,
+    /// use [`Self::upload_signature`] with [`SignerType::Signature`] first.
+    /// A missing image returns `400 SignatureMissing`.
     /// For collect signing store both signature and initials first. Use
     /// [`Self::sign_with_values`] for checkboxes, JSON numbers and empty values.
     ///
@@ -1187,11 +1190,16 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// # Request payload
     ///
-    /// See [`Self::search_documents`] for the route and query fields.
+    /// No request body. The search term is URL-encoded.
+    /// ```json
+    /// {"search":"contract"}
+    /// ```
     ///
     /// # Response payload
     ///
-    /// See [`Self::search_documents`] for the JSON response example.
+    /// ```json
+    /// {"status":200,"message":"","data":[{"id":"document_1","name":"contract.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"is_closed":false,"signing_url":"https://app.example.invalid/sign/document_1","decline_reason":null,"declined_by":null,"tags":[],"created_at":"2026-12-23T12:00:00Z","updated_at":"2026-12-23T12:00:01Z"}]}
+    /// ```
     pub async fn search_documents_as_workspace<S: AsRef<str>, T: AsRef<str>>(
         &self,
         signer_id: S,
@@ -1216,6 +1224,8 @@ impl<'a> SignerSelfApi<'a> {
     }
 
     /// Sign multiple virtual documents at once.
+    /// If any document requires an image, a signer without one receives
+    /// `400 SignatureMissing`. See [`Self::upload_signature`].
     ///
     /// `PUT /signers/documents/sign-multiple`.
     ///
@@ -1364,11 +1374,11 @@ impl<'a> SignerSelfApi<'a> {
     /// # Request payload
     ///
     /// Raw image bytes, with `Content-Type: image/png` or `image/jpeg`. Query
-    /// parameters select
-    /// the signature `type` and optionally `reuse`.
+    /// parameter `type` selects the image. Use [`Self::upload_signature_with_reuse`]
+    /// to set the reuse preference.
     ///
     /// ```text
-    /// POST /signature?type=signature&reuse=true
+    /// POST /signature?type=signature
     /// Content-Type: image/png
     ///
     /// <PNG bytes>
@@ -1408,8 +1418,8 @@ impl<'a> SignerSelfApi<'a> {
     /// # Request payload
     ///
     /// Raw image bytes, with `Content-Type: image/png` or `image/jpeg`. Query
-    /// parameters select
-    /// the signature `type` and optionally `reuse`.
+    /// parameter `type` selects the image. Use [`Self::upload_signature_with_reuse`]
+    /// to set the reuse preference.
     ///
     /// ```text
     /// POST /signature?type=signature&reuse=true
@@ -1543,7 +1553,7 @@ impl SignerSelfApi<'_> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"document_1","name":"Agreement.pdf","status":"pending_signature","envelope":{"id":"envelope_1","name":"Agreement"},"is_signer_access_closed":false,"current_signer":{"id":"signer_1","completed":false},"require_scroll_to_end":true}}
+    /// {"status":200,"message":"","data":{"id":"document_1","name":"Agreement.pdf","status":"pending_signature","envelope":{"id":"envelope_1","name":"Agreement"},"is_signer_access_closed":false,"current_signer":{"id":"signer_1","completed":false},"require_scroll_to_end":true,"certified_copy":{"available":false,"notification_method":"Email","resends_left":null}}}
     /// ```
     pub async fn signable_document_with_expand(
         &self,

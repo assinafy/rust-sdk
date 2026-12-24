@@ -35,8 +35,9 @@ pub mod webhook;
 
 pub use account::{
     Account, AccountAddress, AccountBalances, AccountIdentity, AccountLimits, AccountTheme,
-    AccountUsage, Balance, DocumentStatsRow, NotificationPolicy, NotificationPolicyEvents,
-    NotificationSenderType, SigningFeatures, SubscriptionFeature, SubscriptionType,
+    AccountUsage, Balance, DocumentStatsRow, LogoMetadata, NotificationPolicy,
+    NotificationPolicyEvents, NotificationSenderType, SigningFeatures, SubscriptionFeature,
+    SubscriptionType,
 };
 pub use activity::{Activity, ActivityOrigin};
 pub use assignment::{

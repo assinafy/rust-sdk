@@ -386,6 +386,8 @@ pub struct TemplateDocumentOptions {
     pub max_total_credits: Option<f64>,
     /// Case-sensitive key reused only for retries of the same intended document.
     pub idempotency_key: Option<String>,
+    /// Require a signature image on the resulting assignment, except for certificate signers.
+    pub require_signature_image: Option<bool>,
     /// Template role IDs whose signers should use embedded sessions.
     pub embedded_role_ids: Vec<String>,
     /// Certificate capacities keyed by signing role ID.
@@ -396,6 +398,13 @@ pub struct TemplateDocumentOptions {
 }
 
 impl TemplateDocumentOptions {
+    /// Require a saved or newly uploaded signature image for virtual signing.
+    /// This is accepted on estimates without changing the price.
+    pub fn require_signature_image(mut self, required: bool) -> Self {
+        self.require_signature_image = Some(required);
+        self
+    }
+
     /// Set the capacity of a signing role on the certificate page.
     pub fn sign_as(mut self, role_id: impl Into<String>, capacity: SignerCapacity) -> Self {
         self.role_capacities.insert(role_id.into(), capacity);
@@ -408,6 +417,9 @@ impl TemplateDocumentOptions {
         payload: &mut serde_json::Value,
         embedded: &[String],
     ) -> Result<()> {
+        if let Some(required) = self.require_signature_image {
+            payload["require_signature_image"] = required.into();
+        }
         for signer in &body.signers {
             super::assignments::validate_notification(
                 signer.verification_method.as_ref(),
@@ -932,7 +944,7 @@ impl<'a> TemplatesApi<'a> {
     /// Optional header: `Idempotency-Key: unique-document-key`.
     ///
     /// ```json
-    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true,"sign_as":"Witness"}],"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
+    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true,"sign_as":"Witness"}],"require_signature_image":true,"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
     /// ```
     ///
     /// # Response payload
@@ -963,10 +975,8 @@ impl<'a> TemplatesApi<'a> {
             template_id.as_ref(),
             "documents",
         ])?;
-        let mut req = self.http.request(Method::POST, &path)?.json(&payload);
-        if let Some(key) = &options.idempotency_key {
-            req = req.header("Idempotency-Key", key);
-        }
+        let req = self.http.request(Method::POST, &path)?.json(&payload);
+        let req = super::with_idempotency_key(req, options.idempotency_key.as_deref());
         self.http.send_data(req).await
     }
 
@@ -1018,7 +1028,7 @@ impl<'a> TemplatesApi<'a> {
     ///
     /// # Request payload
     /// ```json
-    /// {"signers":[{"role_id":"role_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
+    /// {"require_signature_image":true,"signers":[{"role_id":"role_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
     /// ```
     /// # Response payload
     /// ```json

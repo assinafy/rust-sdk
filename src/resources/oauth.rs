@@ -891,7 +891,10 @@ impl<'a> OAuthApi<'a> {
     ///
     /// # Response payload
     ///
-    /// Empty.
+    /// ```json
+    /// {"status":200,"message":"","data":[]}
+    /// ```
+    /// An empty success body is also accepted.
     ///
     /// # Transport
     ///

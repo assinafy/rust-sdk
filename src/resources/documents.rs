@@ -273,7 +273,9 @@ impl<'a> DocumentsApi<'a> {
 
     /// Read delivery/open times (`GET /documents/{documentId}/notification-history`).
     /// Requires a workspace credential and `documents:read` for OAuth.
-    /// Open timestamps are hints: link scanners can open mail before the recipient.
+    /// Link scanners can open mail before the recipient. A failed invitation
+    /// or reminder may also trigger `signature_request_delivery_failed`.
+    /// Check `error_code` before deciding how to contact the signer.
     ///
     /// # Request payload
     /// No body or query parameters.

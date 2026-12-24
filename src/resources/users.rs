@@ -34,6 +34,7 @@ partial_bool_update! {
         document_expiration_reset => "Enable or disable the document-expiration-reset e-mail.",
         document_processing_failed => "Enable or disable the document-processing-failed e-mail.",
         template_processing_failed => "Enable or disable the template-processing-failed e-mail.",
+        signer_email_failed => "Email me when a signature request email cannot be delivered.",
         signer_whatsapp_failed => "Enable or disable the signer-WhatsApp-failed e-mail.",
         contract_renewal_notice => "Enable or disable the contract-renewal-notice e-mail.",
         contract_expiring => "Enable or disable the contract-expiring e-mail.",
@@ -47,17 +48,8 @@ partial_bool_update! {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum SelfUserResponse {
+    WithAccounts(SelfUser),
     Profile(UserProfile),
-    Legacy(SelfUser),
-}
-
-impl SelfUserResponse {
-    fn into_profile(self) -> UserProfile {
-        match self {
-            Self::Profile(profile) => profile,
-            Self::Legacy(response) => response.user,
-        }
-    }
 }
 
 /// User endpoints scoped to the authenticated credential.
@@ -73,41 +65,49 @@ impl<'a> UsersApi<'a> {
 
     /// Retrieve the authenticated user's profile.
     ///
-    /// `GET /users/self`. The SDK accepts either a direct profile or the
-    /// compatibility [`SelfUser`] data shape and consistently returns only the
-    /// profile. OAuth access tokens receive `403`; use
-    /// [`OAuthApi::userinfo`](crate::resources::OAuthApi::userinfo) instead.
+    /// `GET /users/self`. Returns the profile alone. Use [`Self::me_with_accounts`]
+    /// for workspace memberships. OAuth clients should use
+    /// [`OAuthApi::userinfo`](crate::resources::OAuthApi::userinfo).
     ///
     /// # Request payload
-    ///
-    /// No request body. Resource identifiers are supplied in the route.
+    /// No request body or query parameters.
     ///
     /// # Response payload
-    ///
     /// ```json
-    /// {
-    ///   "status": 200,
-    ///   "message": "",
-    ///   "data": {
-    ///     "id": "6401df46d6a6b0c692d9ec49",
-    ///     "name": "Maria Silva",
-    ///     "email": "user@example.invalid",
-    ///     "telephone": null,
-    ///     "government_id": null,
-    ///     "is_email_verified": true,
-    ///     "is_mfa_enabled": false,
-    ///     "is_password_set": true,
-    ///     "language": "en",
-    ///     "has_accepted_terms": true,
-    ///     "created_at": "2026-05-12T18:05:11Z",
-    ///     "to_be_deleted_at": null
-    ///   }
-    /// }
+    /// {"status":200,"message":"","data":{"user":{"id":"user_1","name":"Maria Silva","email":"user@example.invalid","telephone":null,"government_id":null,"is_email_verified":true,"is_mfa_enabled":false,"is_password_set":true,"language":"en","has_accepted_terms":true,"created_at":"2026-05-12T18:05:11Z","to_be_deleted_at":null},"accounts":[]}}
     /// ```
     pub async fn me(&self) -> Result<UserProfile> {
+        Ok(self.me_with_accounts().await?.user)
+    }
+
+    /// Read the profile and workspace memberships in one `GET /users/self` request.
+    /// Direct profile responses yield an empty account list. OAuth tokens receive
+    /// `403`. Use [`crate::Client::accounts_api`] with `account:read` for OAuth.
+    ///
+    /// # Request payload
+    /// No request body or query parameters.
+    ///
+    /// # Response payload
+    /// ```json
+    /// {"status":200,"message":"","data":{
+    ///   "user":{"id":"user_1","name":"Maria Silva","email":"user@example.invalid",
+    ///     "telephone":null,"government_id":null,"is_email_verified":true,
+    ///     "is_mfa_enabled":false,"is_password_set":true,"language":"en",
+    ///     "has_accepted_terms":true,"created_at":"2026-05-12T18:05:11Z","to_be_deleted_at":null},
+    ///   "accounts":[{"resource":"account","id":"acc_1234567890abcdef12345678",
+    ///     "name":"Example Workspace","primary_color":"2072b9","secondary_color":"ffffff",
+    ///     "notification_sender_type":"Account","roles":["owner"],"is_delete_allowed":true,
+    ///     "require_mfa":false,"created_at":"2026-05-12T18:05:11Z"}]}}
+    /// ```
+    pub async fn me_with_accounts(&self) -> Result<SelfUser> {
         let req = self.http.request(Method::GET, "users/self")?;
-        let response: SelfUserResponse = self.http.send_envelope(req).await?;
-        Ok(response.into_profile())
+        Ok(match self.http.send_envelope(req).await? {
+            SelfUserResponse::WithAccounts(data) => data,
+            SelfUserResponse::Profile(user) => SelfUser {
+                user,
+                accounts: Vec::new(),
+            },
+        })
     }
 
     /// Retrieve document-funnel statistics summed across all accounts the
@@ -123,7 +123,7 @@ impl<'a> UsersApi<'a> {
     /// No request body. Logical query fields:
     ///
     /// ```json
-    /// { "granularity": "daily", "month": "2026-06" }
+    /// { "granularity": "monthly" }
     /// ```
     ///
     /// # Response payload
@@ -135,11 +135,9 @@ impl<'a> UsersApi<'a> {
     ///   "documents_sent": 37,
     ///   "signature_requests": 61,
     ///   "signature_requests_notification_email": 55,
-    ///   "signature_requests_notification_whatsapp": 18,
-    ///   "signature_requests_notification_bypass": 3,
-    ///   "signature_requests_verification_email": 48,
+    ///   "signature_requests_notification_whatsapp": 6,
+    ///   "signature_requests_verification_email": 51,
     ///   "signature_requests_verification_whatsapp": 6,
-    ///   "signature_requests_verification_bypass": 3,
     ///   "signature_requests_verification_digital_certificate": 4,
     ///   "signature_requests_viewed": 44,
     ///   "signature_requests_completed": 52,
@@ -176,6 +174,7 @@ impl<'a> UsersApi<'a> {
     ///   "DocumentExpirationReset": true,
     ///   "DocumentProcessingFailed": true,
     ///   "TemplateProcessingFailed": true,
+    ///   "SignerEmailFailed": true,
     ///   "SignerWhatsappFailed": true,
     ///   "ContractRenewalNotice": true,
     ///   "ContractExpiring": true,
@@ -218,6 +217,7 @@ impl<'a> UsersApi<'a> {
     ///   "DocumentExpirationReset": true,
     ///   "DocumentProcessingFailed": true,
     ///   "TemplateProcessingFailed": true,
+    ///   "SignerEmailFailed": true,
     ///   "SignerWhatsappFailed": true,
     ///   "ContractRenewalNotice": true,
     ///   "ContractExpiring": true,
@@ -305,40 +305,13 @@ impl UsersApi<'_> {
 mod tests {
     use super::*;
 
-    fn profile_json(id: &str) -> serde_json::Value {
-        serde_json::json!({
-            "id": id,
-            "name": "Maria Silva",
-            "email": "user@example.invalid",
-            "telephone": null,
-            "government_id": null,
-            "is_email_verified": true,
-            "has_accepted_terms": true,
-            "created_at": "2026-05-12T18:05:11Z",
-            "to_be_deleted_at": null
-        })
-    }
-
-    #[test]
-    fn users_self_accepts_direct_and_legacy_data_shapes() {
-        let direct: SelfUserResponse =
-            serde_json::from_value(profile_json("6401df46d6a6b0c692d9ec49")).unwrap();
-        assert_eq!(direct.into_profile().id, "6401df46d6a6b0c692d9ec49");
-
-        let legacy: SelfUserResponse = serde_json::from_value(serde_json::json!({
-            "user": profile_json("5f2a1c9e8d7b6a543210fedc"),
-            "accounts": []
-        }))
-        .unwrap();
-        assert_eq!(legacy.into_profile().id, "5f2a1c9e8d7b6a543210fedc");
-    }
-
     #[test]
     fn notification_preference_update_is_partial_and_rejects_empty_bodies() {
         assert!(UpdateNotificationPreferencesBody::new().is_empty());
 
         let body = UpdateNotificationPreferencesBody::new()
             .document_completed(false)
+            .signer_email_failed(false)
             .signer_whatsapp_failed(true)
             .contract_expiring(false)
             .plan_limit_near(false)
@@ -348,6 +321,7 @@ mod tests {
             serde_json::to_value(body).unwrap(),
             serde_json::json!({
                 "DocumentCompleted": false,
+                "SignerEmailFailed": false,
                 "SignerWhatsappFailed": true,
                 "ContractExpiring": false,
                 "PlanLimitNear": false,
@@ -379,6 +353,7 @@ mod tests {
             "DocumentExpirationReset": true,
             "DocumentProcessingFailed": false,
             "TemplateProcessingFailed": true,
+            "SignerEmailFailed": false,
             "SignerWhatsappFailed": false,
             "ContractRenewalNotice": true,
             "ContractExpiring": false,
@@ -394,6 +369,7 @@ mod tests {
         assert!(preferences.document_about_to_expire);
         assert!(preferences.document_expiration_reset);
         assert!(preferences.template_processing_failed);
+        assert!(!preferences.signer_email_failed);
         assert!(!preferences.signer_whatsapp_failed);
         assert!(preferences.contract_renewal_notice);
         assert!(!preferences.contract_expiring);

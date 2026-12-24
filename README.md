@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.18"
+assinafy = "3.19"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -74,8 +74,8 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 2. Envie PDF, DOC, DOCX ou ODT (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
 3. Salve os IDs e consulte `documents().get(...)` com prazo limite. Para uploads, aguarde `metadata_ready`. No envio por template, a API cria a solicitação de assinatura em segundo plano. Pule as etapas 4 e 5, aguarde `pending_signature` e interrompa o fluxo se receber `failed`.
 4. Adicione tags por **nome**. Escolha `Virtual` ou posicione pelo menos um campo por signatário em `Collect`. Reserve uma etapa exclusiva para cada signatário com certificado digital. Chame `assignments().estimate_cost_with_options(...)` e confira `has_sufficient_resources` e `total_credits`.
-5. Chame `create_with_options(...)` com o mesmo corpo e as mesmas opções. Guarde o ID da solicitação. Se o resultado for incerto, consulte o documento antes de tentar outro envio.
-6. A API envia os convites. A URL de email abre uma página para pedir o reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do participante, confirme os dados na assinatura virtual com `confirm_data_only(...)`, registre o aceite dos termos com `accept_terms_with_result()` e conclua a verificação. Siga o fluxo do participante abaixo. Para assinatura virtual use `sign(document_id, assignment_id, [])`.
+5. No envio imediato, salve uma chave única e defina `AssignmentCreateOptions::default().idempotency_key(chave)` antes de chamar `create_with_options(...)`. Salve o ID da solicitação. Se a resposta se perder, repetir a chave no mesmo documento recupera a solicitação sem nova cobrança ou convite. Com OAuth, essa proteção exige `documents:read`. Sem a permissão ou a chave, consulte o documento antes de outro envio.
+6. A API envia os convites. O link do email abre a página de reenvio. Signatários incorporados ou avisados apenas por WhatsApp ficam sem link na resposta. Com o código de acesso do participante, confirme os dados da assinatura virtual com `confirm_data_only(...)` e registre o aceite dos termos com `accept_terms_with_result()`. Para OTP por email ou WhatsApp, use `verify(&VerifyCodeBody::new(codigo))`. Siga o papel do participante verificado. Na assinatura virtual, chame `sign(document_id, assignment_id, [])`.
 7. Aguarde um webhook verificado ou consulte o documento com prazo limite. Quando o estado for `certificated`, use `documents().download_artifact(...)` com `ArtifactName::Certificated`, `Pades`, `CertificatePage` ou `Bundle`.
 8. Para interromper uma solicitação pendente de assinatura ou de revisão de identidade, `documents().cancel(...)` move o documento para `rejected_by_user`, notifica os envolvidos e o mantém; `delete(...)` cancela e remove. Use `delete_if_unassigned(...)` como proteção atômica contra assignments. Cancele documentos de envelope pelo envelope.
 
@@ -88,7 +88,9 @@ Pares permitidos de verificação/notificação:
 | `DigitalCertificate` | `Email` ou `Whatsapp` | Certificado ICP-Brasil A1/A3 do signatário; somente virtual; produz PAdES. |
 | `VerificationMethod::id_document_face_match_basic()` | `Email` ou `Whatsapp` | Captura hospedada de documento/face com consentimento explícito. |
 
-Use exatamente um canal de notificação. Verificação/notificação ausente usa padrão ou é inferida pela API. `DigitalCertificate` é rejeitado localmente em `Collect`; papéis de certificado em templates não podem ter campos posicionados do signatário. Estime antes da criação porque planos e preços variam.
+Escolha um canal de notificação. Se omitir os dois métodos, a API usa email. Se informar um deles, a API deduz o outro. Certificados exigem assinatura virtual e uma etapa exclusiva. A biometria exige CPF válido e consentimento explícito.
+
+Para exigir uma imagem na assinatura virtual, use `.require_signature_image(true)` em `AssignmentCreateOptions`, `TemplateDocumentOptions` ou na criação do envelope. A opção vale também para solicitações e envelopes agendados. Consulte `signer_self().me().await?.has_signature`. Em caso de `SignatureMissing`, peça ao signatário que envie a imagem com `upload_signature(SignerType::Signature, "image/png", bytes)`. Quem usa certificado digital está dispensado.
 
 ### Aprovação, transferência e substituição
 
@@ -142,13 +144,13 @@ Use `envelopes(account)` para estimar e enviar até 20 documentos preparados em 
 
 Para definir uma qualificação em todo o envelope, monte `let request = envelopes.create(body).sign_as(id, capacity);` e consulte `request.estimate_cost().await?`. Em seguida, use `request.send()` ou `request.schedule(send_at)`. A chave de idempotência vale apenas para o envio imediato.
 
-Opções de criação de assignment/template e corpos de envelope aceitam `max_total_credits`; a recusa `CreditCeilingExceeded` não cria nem cobra nada. Criação por template e de envelope aceita chave de idempotência.
+Use `max_total_credits` em solicitações, templates ou envelopes para limitar o gasto. A recusa `CreditCeilingExceeded` não cria nem cobra nada. A criação por template ou envelope também aceita chave de idempotência. Agendamentos não aceitam chaves.
 
 Para assinatura incorporada, configure origens exatas com `embedded_signing()`, marque o signatário de assignment/template como embedded, crie uma sessão curta e carregue sua URL no iframe. A troca é de uso único, inclusive em falha: nunca a repita. Mantenha URL e código de acesso privados; signatários embedded continuam recebendo o convite normal. Iframes aceitam verificação Email/Whatsapp; biometria e certificado usam o fluxo de assinatura hospedado.
 
-Proprietários configuram `account(id).update_notification_policy(...)`; usuários definem preferências de email e push separadamente. Clientes do signatário podem carregar `theme()`/`download_logo()` e solicitar cópia certificada; links expirados devem ser renovados pela operação de reenvio.
+Use `UpdateNotificationPreferencesBody::new().signer_email_failed(true)` com `users().update_notification_preferences(...)` para receber emails de falha na entrega. Proprietários controlam esses alertas na conta com `UpdateNotificationPolicyEvents::new().signer_email_failed(true)`. As preferências de push são independentes. Ao receber `signature_request_delivery_failed`, consulte o motivo em `notification_history(document)`.
 
-Use `UpdateNotificationPreferencesBody::new().plan_limit_near(true).plan_limit_reached(true)` em `users().update_notification_preferences(...)` para receber emails quando uma conta gratuita da qual você é proprietário estiver perto do limite mensal de documentos ou atingi-lo.
+Use `.plan_limit_near(true).plan_limit_reached(true)` nas preferências de email para alertas do plano gratuito. Signatários podem consultar `theme()`, baixar o logo com `download_logo()` e pedir uma cópia certificada. Renove links expirados pela operação de reenvio.
 
 ## Envios agendados, qualificação e observadores
 
@@ -164,7 +166,7 @@ Em planos com Equipes, `teams(account)` lista, cria (`TeamBody::new(nome)`, visi
 
 Use `templates(account).move_to_team(template_id, Some(team_id))` com `templates:write`. Todos os membros da equipe veem o template. Novos documentos herdam a equipe do template. Os anteriores permanecem onde estavam. Apenas proprietários podem passar `None` para liberar o template para toda a conta.
 
-Proprietários podem consultar `Account::require_mfa` e exigir autenticação em dois fatores no painel com `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. O proprietário precisa ativá-la primeiro no próprio perfil. Membros sem o segundo fator precisam ativá-lo para recuperar o acesso. Chaves de API e tokens OAuth de terceiros continuam funcionando.
+Proprietários podem consultar `Account::require_mfa` e exigir autenticação em dois fatores no painel com `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. O proprietário precisa ativá-la primeiro no próprio perfil. Membros sem o segundo fator precisam ativá-lo para recuperar o acesso. Chaves de API e tokens OAuth de terceiros continuam funcionando. Com chave de API, use `users().me_with_accounts()` para obter o perfil e as contas. Use `account(id).upload_logo_with_result(...)` para consultar a versão, o tipo e a data do logo enviado.
 
 O proprietário lê e salva a identidade da conta (CPF/CNPJ, nome, endereço e contato) com `account(id).identity()` e `update_identity(...)`; o primeiro envio exige nome, documento, telefone, email e endereço. O signatário escolhe o idioma da página e dos emails com `signer_self().set_language("en")`.
 

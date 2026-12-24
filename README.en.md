@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.18"
+assinafy = "3.19"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -74,8 +74,8 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 2. Upload a PDF, DOC, DOCX or ODT file (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
 3. Persist IDs and poll `documents().get(...)` with a deadline. For uploads, wait for `metadata_ready`. Template sends create the assignment in the background. Skip steps 4–5 for those, wait for `pending_signature`, and stop on `failed`.
 4. Add tags by **name**. Choose `Virtual` or place at least one field per signer for `Collect`. Give each certificate signer a separate step. Call `assignments().estimate_cost_with_options(...)` and check `has_sufficient_resources` and `total_credits`.
-5. Call `create_with_options(...)` with the same body and options. Save the assignment ID. If the outcome is uncertain, read the document before attempting another send.
-6. The API sends invitations. An email URL opens a resend page. WhatsApp-only and embedded signers have no link in the response. With the participant’s access code, confirm virtual signer data with `confirm_data_only(...)`, record terms acceptance with `accept_terms_with_result()` and complete verification. Follow the participant’s role below. For virtual signing use `sign(document_id, assignment_id, [])`.
+5. For an immediate send, save a unique key and set `AssignmentCreateOptions::default().idempotency_key(key)` before calling `create_with_options(...)`. Save the assignment ID. After a lost response, the same key on that document retrieves the assignment without another charge or invitation. OAuth needs `documents:read` for this protection. Without it or a key, read the document before another send.
+6. The API sends invitations. Email links open a resend page. WhatsApp-only and embedded signers have no link in the response. With the participant’s access code, confirm virtual signer data with `confirm_data_only(...)` and record their acceptance via `accept_terms_with_result()`. For email or WhatsApp OTP, pass their code to `verify(&VerifyCodeBody::new(code))`. Follow the verified role below. Virtual signers call `sign(document_id, assignment_id, [])`.
 7. Await a verified webhook or poll with a deadline. Once the document is `certificated`, use `documents().download_artifact(...)` with `ArtifactName::Certificated`, `Pades`, `CertificatePage` or `Bundle`.
 8. To stop a request that is pending signature or identity review, `documents().cancel(...)` moves it to `rejected_by_user`, notifies its people and keeps the document; `delete(...)` cancels and removes it. Use `delete_if_unassigned(...)` for an atomic no-assignment guard. Cancel an envelope's document through the envelope.
 
@@ -88,7 +88,9 @@ Allowed verification/notification pairs:
 | `DigitalCertificate` | `Email` or `Whatsapp` | Signer's ICP-Brasil A1/A3 certificate; virtual only; produces PAdES. |
 | `VerificationMethod::id_document_face_match_basic()` | `Email` or `Whatsapp` | Hosted document/face capture with explicit consent. |
 
-Use exactly one notification channel. Missing verification/notification defaults or is inferred by the API. `DigitalCertificate` is rejected locally on `Collect`; template certificate roles cannot have placed signer fields. Estimate costs before creation because plan gates and pricing vary.
+Use one notification channel. If you omit both settings, the API uses email. If you supply one, it infers the other. Certificate signers need a virtual assignment and their own step. Biometric verification requires a valid CPF and explicit consent.
+
+Set `.require_signature_image(true)` on `AssignmentCreateOptions`, `TemplateDocumentOptions` or the envelope creation request to require an image for virtual signing. It also applies to scheduled assignments and envelopes. Check `signer_self().me().await?.has_signature`. On `SignatureMissing`, have the signer upload their image with `upload_signature(SignerType::Signature, "image/png", bytes)`. Certificate signers are exempt.
 
 ### Approvals, handoff and replacement
 
@@ -142,13 +144,13 @@ Use `envelopes(account)` to estimate and send up to 20 prepared documents in one
 
 For a capacity shared across all documents, build `let request = envelopes.create(body).sign_as(id, capacity);` and call `request.estimate_cost().await?`. Then use `request.send()` or `request.schedule(send_at)`. An idempotency key applies only to immediate creation.
 
-Assignment/template creation options and envelope bodies accept `max_total_credits`; a `CreditCeilingExceeded` refusal creates and charges nothing. Template and envelope creation support idempotency keys.
+Set `max_total_credits` on assignments, templates or envelopes to cap spending. A `CreditCeilingExceeded` refusal creates and charges nothing. Template and envelope creation also support idempotency keys. Scheduling never does.
 
 For embedded signing, configure exact origins with `embedded_signing()`, mark the assignment/template signer embedded, create a short-lived session, and load its URL in the iframe. Exchange is single-use, even on failure: never retry it. Keep the session URL and signer access code private; embedded signers still receive the normal invitation. Iframes support Email/Whatsapp verification; biometric and certificate completion use the hosted signing flow.
 
-Owners can set `account(id).update_notification_policy(...)`; users independently set email and push preferences. Signer clients can load `theme()`/`download_logo()` and request a certified copy; expired download links must be renewed through the resend operation.
+Use `UpdateNotificationPreferencesBody::new().signer_email_failed(true)` with `users().update_notification_preferences(...)` for delivery failure emails. Owners control workspace delivery alerts with `UpdateNotificationPolicyEvents::new().signer_email_failed(true)`. Push preferences are independent. For `signature_request_delivery_failed`, check `notification_history(document)` for the reason.
 
-Use `UpdateNotificationPreferencesBody::new().plan_limit_near(true).plan_limit_reached(true)` with `users().update_notification_preferences(...)` to receive email when a Free workspace you own approaches or reaches its monthly document limit.
+Use `.plan_limit_near(true).plan_limit_reached(true)` on email preferences for Free plan alerts. Signers can read `theme()`, use `download_logo()` and request a certified copy. Renew expired download links with the resend operation.
 
 ## Scheduled sends, signer capacities, and watchers
 
@@ -164,7 +166,7 @@ On plans with Teams, `teams(account)` lists, creates (`TeamBody::new(name)`, vis
 
 Use `templates(account).move_to_team(template_id, Some(team_id))` with `templates:write`. Every team member can see the template. New documents inherit its team. Earlier documents stay in place. Only owners can pass `None` to make the template workspace-wide.
 
-Owners can read `Account::require_mfa` and set the dashboard login policy with `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. Enable two-factor authentication on the owner account first. Members without it must enable it to regain access. API keys and third-party OAuth tokens are unaffected.
+Owners can read `Account::require_mfa` and set the dashboard login policy with `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. Enable two-factor authentication on the owner account first. Members without it must enable it to regain access. API keys and third-party OAuth tokens are unaffected. With an API key, use `users().me_with_accounts()` for the profile and memberships. Use `account(id).upload_logo_with_result(...)` for the stored logo version, type and timestamp.
 
 The owner reads and saves the workspace identity (CPF/CNPJ, name, address and contact) with `account(id).identity()` and `update_identity(...)`; the first save requires name, taxpayer ID, phone, email and address. A signer chooses the language of the signing page and e-mails with `signer_self().set_language("en")`.
 

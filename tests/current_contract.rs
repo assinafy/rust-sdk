@@ -10,6 +10,62 @@ use assinafy::resources::{
 use assinafy::{Auth, Error};
 use serde_json::json;
 
+#[tokio::test]
+async fn user_profile_preserves_memberships_and_accepts_direct_profiles() {
+    let user = json!({"id":"u","name":"Maria Silva","email":"user@example.invalid"});
+    let wrapped = json!({"user":user,"accounts":[{"id":"a","name":"Example Workspace","roles":["owner"],"require_mfa":false}]});
+    let (client, server) = mock(wrapped.clone());
+    let result = client.users().me_with_accounts().await.unwrap();
+    let req = server.join().unwrap();
+    assert_eq!(req.method, "GET");
+    assert_eq!(req.url.path(), "/v1/users/self");
+    assert_eq!(result.user.id, "u");
+    assert_eq!(result.accounts[0].roles, ["owner"]);
+    assert_eq!(result.accounts[0].require_mfa, Some(false));
+
+    for data in [user, wrapped] {
+        let (client, server) = mock(data);
+        assert_eq!(client.users().me().await.unwrap().id, "u");
+        server.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn logo_upload_returns_metadata_and_preserves_empty_success_support() {
+    use assinafy::resources::UploadLogoRequest;
+    let logo = || UploadLogoRequest::from_bytes("example.png", b"image".as_slice());
+    let (client, server) =
+        mock(json!({"mime_type":"image/png","version":1797361154,"updated_at":null}));
+    let result = client
+        .account("a")
+        .upload_logo_with_result(logo())
+        .await
+        .unwrap();
+    assert_eq!(result.mime_type.as_deref(), Some("image/png"));
+    assert_eq!(result.version, 1797361154);
+    assert!(result.updated_at.is_none());
+    assert!(
+        serde_json::from_value::<assinafy::models::LogoMetadata>(
+            json!({"version":1,"mime_type":null})
+        )
+        .is_err()
+    );
+    let req = server.join().unwrap();
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.url.path(), "/v1/accounts/a/logo");
+    assert!(req.headers["content-type"].starts_with("multipart/form-data"));
+    assert!(
+        req.body
+            .as_str()
+            .unwrap()
+            .contains("name=\"file\"; filename=\"example.png\"")
+    );
+
+    let (client, server) = common::mock_response("application/json", Vec::new());
+    client.account("a").upload_logo(logo()).await.unwrap();
+    server.join().unwrap();
+}
+
 #[test]
 fn closed_signer_and_embedded_url_responses_decode() {
     let document: Document = serde_json::from_value(json!({

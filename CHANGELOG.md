@@ -4,6 +4,18 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.19.0] - 2026-12-24
+
+### Added
+
+- Immediate assignments accept an idempotency key to recover a lost response
+  without sending another invitation or charging twice.
+- Senders can require a signature image on assignments, template documents
+  and envelopes, including scheduled sends.
+- Users and workspace owners can configure alerts for undeliverable signer emails.
+- `users().me_with_accounts()` returns the profile and workspace memberships.
+  `account(id).upload_logo_with_result(...)` returns the stored logo metadata.
+
 ## [3.18.0] - 2026-12-22
 
 ### Added

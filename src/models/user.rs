@@ -102,12 +102,8 @@ impl From<UserAccount> for Account {
     }
 }
 
-/// Compatibility data shape accepted by
-/// [`UsersApi::me`](crate::resources::UsersApi::me).
-///
-/// This type remains public for callers that decode the wrapped [`SelfUser`]
-/// shape; `UsersApi::me` normalizes direct and wrapped profiles to
-/// `UserProfile`.
+/// Profile and workspace memberships from
+/// [`UsersApi::me_with_accounts`](crate::resources::UsersApi::me_with_accounts).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SelfUser {
@@ -136,6 +132,7 @@ pub struct SelfUser {
 ///   "DocumentExpirationReset": true,
 ///   "DocumentProcessingFailed": true,
 ///   "TemplateProcessingFailed": true,
+///   "SignerEmailFailed": true,
 ///   "SignerWhatsappFailed": true,
 ///   "ContractRenewalNotice": true,
 ///   "ContractExpiring": true,
@@ -172,6 +169,9 @@ pub struct NotificationPreferences {
     /// A template could not be processed.
     #[serde(rename = "TemplateProcessingFailed", default = "default_true")]
     pub template_processing_failed: bool,
+    /// A signature request email could not be delivered to a signer.
+    #[serde(rename = "SignerEmailFailed", default = "default_true")]
+    pub signer_email_failed: bool,
     /// A WhatsApp notification to a signer could not be delivered.
     #[serde(rename = "SignerWhatsappFailed", default = "default_true")]
     pub signer_whatsapp_failed: bool,

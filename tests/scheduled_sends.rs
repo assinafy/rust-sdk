@@ -76,6 +76,42 @@ async fn capacities_are_applied_to_the_correct_signer_without_changing_default_p
 }
 
 #[tokio::test]
+async fn only_immediate_assignment_creation_accepts_an_idempotency_key() {
+    let options = AssignmentCreateOptions::default()
+        .idempotency_key("Request-A")
+        .require_signature_image(true);
+    let (client, server) = mock(json!({"id":"assignment"}));
+    client
+        .assignments()
+        .create_with_options("document", &body(), &options)
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert_eq!(request.headers["idempotency-key"], "Request-A");
+    assert_eq!(
+        request.body,
+        json!({"method":"virtual","signers":[{"id":"signer"},{"id":"witness"}],"require_signature_image":true})
+    );
+
+    let (client, server) = mock(json!({"total_credits":0,"has_sufficient_resources":true}));
+    client
+        .assignments()
+        .estimate_cost_with_options("document", &body(), &options)
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    assert!(!request.headers.contains_key("idempotency-key"));
+    assert_eq!(request.body, json!({"method":"virtual","signers":[{},{}]}));
+    assert!(matches!(
+        validation_client()
+            .assignments()
+            .schedule("document", &body(), &options, 1_800_000_000_i64)
+            .await,
+        Err(Error::Validation(_))
+    ));
+}
+
+#[tokio::test]
 async fn scheduling_preserves_assignment_and_envelope_fields_and_time_shapes() {
     let (client, server) = mock(scheduled("assignment", "pending"));
     let result = client
@@ -255,7 +291,7 @@ async fn document_watchers_capacities_and_notification_timestamps_decode() {
     );
 
     let (client, server) = mock(
-        json!([{"signer_id":"signer","notification_history":[{"event":"signature_request","status":"opened","sent_at":"2026-11-24T12:00:00Z","delivered_at":"2026-11-24T12:00:05Z","opened_at":"2026-11-24T12:00:10Z"},{"event":"signature_request","status":"sent","delivered_at":null,"opened_at":null}]}]),
+        json!([{"signer_id":"signer","notification_history":[{"event":"signature_request","status":"opened","sent_at":"2026-11-24T12:00:00Z","delivered_at":"2026-11-24T12:00:05Z","opened_at":"2026-11-24T12:00:10Z"},{"event":"signature_request","status":"failed","error_code":"AddressSuppressed","error_message":"Delivery failed","failed_at":"2026-11-24T12:01:00Z","delivered_at":null,"opened_at":null}]}]),
     );
     let result = client
         .with_auth(Auth::ApiKey("sentinel-key".into()))
@@ -271,7 +307,10 @@ async fn document_watchers_capacities_and_notification_timestamps_decode() {
         result[0].notification_history[0].opened_at.as_deref(),
         Some("2026-11-24T12:00:10Z")
     );
-    assert!(result[0].notification_history[1].opened_at.is_none());
+    let failure = &result[0].notification_history[1];
+    assert_eq!(failure.status.as_str(), "failed");
+    assert_eq!(failure.error_code.as_deref(), Some("AddressSuppressed"));
+    assert!(failure.opened_at.is_none());
     check(
         server.join().unwrap(),
         "GET",
@@ -449,6 +488,7 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
         .allow_handoff(false)
         .embedded_signer("a")
         .sign_as("b", Witness)
+        .require_signature_image(false)
         .require_scroll_to_end(true);
     for (operation, response) in [
         (
@@ -500,6 +540,10 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
         assert!(payload["entries"][0]["fields"][1].get("sign_as").is_none());
         assert_eq!(payload["entries"][1]["fields"][0]["sign_as"], "Sign");
         assert_eq!(
+            payload.get("require_signature_image"),
+            (operation != "estimate").then_some(&json!(false))
+        );
+        assert_eq!(
             payload.get("require_scroll_to_end"),
             (operation != "estimate").then_some(&json!(true))
         );
@@ -547,6 +591,7 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
         .max_total_credits(1.0);
         let req = api
             .create(body)
+            .require_signature_image(true)
             .allow_handoff(true)
             .sign_as("a", SignerCapacity::Witness)
             .reminder(ReminderFrequency::Weekly);
@@ -563,6 +608,7 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
         }
         let payload = server.join().unwrap().body;
         assert_eq!(payload["signers"], json!([{"id":"a","sign_as":"Witness"}]));
+        assert_eq!(payload["require_signature_image"], true);
         assert_eq!(payload["allow_handoff"], true);
         assert_eq!(payload["reminder"], "weekly");
         assert_eq!(

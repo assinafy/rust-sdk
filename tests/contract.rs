@@ -724,6 +724,7 @@ async fn empty_contract_update_is_refused_locally_but_one_field_or_clear_sends()
 async fn template_capacity_is_keyed_by_role_and_channel_rules_apply_to_estimates_and_creation() {
     use assinafy::{models::SignerCapacity, resources::TemplateDocumentOptions};
     let options = TemplateDocumentOptions::default()
+        .require_signature_image(false)
         .sign_as("role", SignerCapacity::Party)
         .embedded_role("role");
     let body = CreateDocumentFromTemplateBody::default()
@@ -750,7 +751,10 @@ async fn template_capacity_is_keyed_by_role_and_channel_rules_apply_to_estimates
             expected["id"] = json!("contact");
             expected["embedded"] = json!(true);
         }
-        assert_eq!(payload, json!({"signers":[expected]}));
+        assert_eq!(
+            payload,
+            json!({"signers":[expected],"require_signature_image":false})
+        );
     }
     let invalid = body.signers([TemplateDocumentSigner::existing("role", "contact")
         .verification_method(VerificationMethod::Email)
