@@ -383,6 +383,51 @@ impl<'a> FieldsApi<'a> {
         body: &CreateFieldBody,
         options: &ChoiceFieldOptions,
     ) -> Result<FieldDefinition> {
+        self.create_inner(body, options, None).await
+    }
+
+    /// Create a field with an idempotency key.
+    ///
+    /// `POST /accounts/{account_id}/fields`.
+    ///
+    /// Retrying with the same `Idempotency-Key` after a lost response returns
+    /// what the first request created and creates nothing, whatever the body
+    /// says. Use a new key for each field you mean to create. While the first
+    /// request is still running the API answers `409 IdempotencyKeyInUse`. An
+    /// empty key, or an OAuth token without the resource's `read` scope, gives
+    /// no such protection.
+    ///
+    /// Pass [`ChoiceFieldOptions::default()`] unless the field is a `choice`.
+    ///
+    /// # Request payload
+    ///
+    /// Header: `Idempotency-Key: unique-field-key`.
+    ///
+    /// ```json
+    /// {"type":"text","name":"Full name","is_required":false}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"field_definition","id":"field_1","type":"text","name":"Full name","regex":null,"is_required":false,"is_active":true,"is_pre_defined":false,"is_standard":false,"is_read_only":false,"is_visible":true}}
+    /// ```
+    pub async fn create_with_idempotency_key(
+        &self,
+        body: &CreateFieldBody,
+        options: &ChoiceFieldOptions,
+        idempotency_key: &str,
+    ) -> Result<FieldDefinition> {
+        self.create_inner(body, options, Some(idempotency_key))
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        body: &CreateFieldBody,
+        options: &ChoiceFieldOptions,
+        key: Option<&str>,
+    ) -> Result<FieldDefinition> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "fields"])?;
@@ -390,6 +435,7 @@ impl<'a> FieldsApi<'a> {
             .http
             .request(Method::POST, &path)?
             .json(&FieldPayload { body, options });
+        let req = super::with_idempotency_key(req, key);
         self.http.send_envelope(req).await
     }
 
@@ -455,7 +501,8 @@ impl<'a> FieldsApi<'a> {
     }
 
     /// Update a field definition. For choice settings use [`Self::update_with_options`].
-    /// Standard fields cannot change. Other predefined fields accept only `is_active`.
+    /// Standard fields cannot change. Other predefined fields accept only
+    /// `is_active` and `is_required`.
     ///
     /// `PUT /accounts/{account_id}/fields/{field_id}`.
     ///

@@ -72,8 +72,8 @@ pub use identity::{
 pub use oauth::{AuthorizationServerMetadata, ProtectedResourceMetadata, TokenResponse, UserInfo};
 pub use scheduled_send::{ScheduledSend, ScheduledSendStatus, ScheduledSendType};
 pub use signer::{
-    CertifiedCopyResult, ParticipantRole, Signer, SignerSelf, SignerTermsAcceptance, SignerType,
-    SignerWorkflow,
+    CertifiedCopyResult, ParticipantRole, ReplacementDocument, Signer, SignerReplacementPreview,
+    SignerSelf, SignerTermsAcceptance, SignerType, SignerWorkflow,
 };
 pub use tag::Tag;
 pub use team::{

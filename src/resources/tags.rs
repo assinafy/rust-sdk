@@ -109,8 +109,8 @@ impl UpdateTagBody {
 
 /// Builder for `GET /accounts/{account_id}/tags`.
 ///
-/// Search is part of the published contract. Pagination and sorting are
-/// compatibility controls outside it that the API may ignore.
+/// The API answers 20 tags a page by default. Follow
+/// [`Page::next_page`] to read them all.
 #[derive(Debug)]
 #[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListTagsRequest<'a> {
@@ -122,13 +122,13 @@ pub struct ListTagsRequest<'a> {
 }
 
 impl<'a> ListTagsRequest<'a> {
-    /// Compatibility 1-based page number.
+    /// 1-based page number.
     pub fn page(mut self, page: u32) -> Self {
         self.page = Some(page);
         self
     }
 
-    /// Compatibility results-per-page control.
+    /// Results per page: 20 by default, at most 50.
     pub fn per_page(mut self, per_page: u32) -> Self {
         self.per_page = Some(per_page);
         self
@@ -140,7 +140,8 @@ impl<'a> ListTagsRequest<'a> {
         self
     }
 
-    /// Compatibility sort expression.
+    /// Sort by `name` (the default), `created_at` or `updated_at`; prefix with `-`
+    /// for descending.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -159,8 +160,7 @@ impl<'a> ListTagsRequest<'a> {
     /// {"search":"contract","expand":"in_use,documents_count,templates_count,default_for_templates_count"}
     /// ```
     ///
-    /// `page`, `per-page` and `sort` are sent only when set; they are outside
-    /// the published contract and the API may ignore them.
+    /// `page`, `per-page` and `sort` are sent only when set.
     ///
     /// # Response payload
     ///
@@ -286,10 +286,47 @@ impl<'a> TagsApi<'a> {
     /// }
     /// ```
     pub async fn create(&self, body: &CreateTagBody) -> Result<Tag> {
+        self.create_inner(body, None).await
+    }
+
+    /// Create a tag with an idempotency key.
+    ///
+    /// `POST /accounts/{account_id}/tags`.
+    ///
+    /// Retrying with the same `Idempotency-Key` after a lost response returns
+    /// what the first request created and creates nothing, whatever the body
+    /// says. Use a new key for each tag you mean to create. While the first
+    /// request is still running the API answers `409 IdempotencyKeyInUse`. An
+    /// empty key, or an OAuth token without the resource's `read` scope, gives
+    /// no such protection.
+    ///
+    /// # Request payload
+    ///
+    /// Header: `Idempotency-Key: unique-tag-key`.
+    ///
+    /// ```json
+    /// {"name":"Contracts","color":"ff8800"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"tag","id":"tag_1","name":"Contracts","color":"ff8800","created_at":"2026-07-18T19:03:45Z","updated_at":"2026-07-18T19:03:45Z"}}
+    /// ```
+    pub async fn create_with_idempotency_key(
+        &self,
+        body: &CreateTagBody,
+        idempotency_key: &str,
+    ) -> Result<Tag> {
+        self.create_inner(body, Some(idempotency_key)).await
+    }
+
+    async fn create_inner(&self, body: &CreateTagBody, key: Option<&str>) -> Result<Tag> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "tags"])?;
         let req = self.request(Method::POST, &path)?.json(body);
+        let req = super::with_idempotency_key(req, key);
         self.http.send_envelope(req).await
     }
 

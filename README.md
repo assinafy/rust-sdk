@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.19"
+assinafy = "3.20"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -55,7 +55,7 @@ Produção é o padrão; `BaseUrl::custom(...)` seleciona outra URL base da API.
 
 ## OAuth 2.1 com PKCE
 
-Cadastre um callback HTTPS exato em Configurações → Aplicações OAuth. Clientes Public não têm segredo; servidores protegidos usam Confidential e adicionam `.client_secret(...)`. Peça somente os escopos necessários; inclua `account:read` para identificar a conta, `openid` para userinfo e `offline_access` apenas quando precisar de refresh.
+Cadastre um callback HTTPS exato em Configurações → Aplicações OAuth. Clientes Public não têm segredo; servidores protegidos usam Confidential e adicionam `.client_secret(...)`. Peça somente os escopos necessários; `accounts_api().list()` identifica a conta sem nenhum. Acrescente `account:read` para os detalhes dela, `openid` para userinfo e `offline_access` apenas quando precisar de refresh.
 
 1. Leia `oauth().protected_resource_metadata()` e depois `authorization_server_metadata(...)`.
 2. Gere novos `PkceChallenge`, state e nonce OIDC opcional; guarde-os na sessão inicial para uma tentativa.
@@ -70,7 +70,7 @@ Token e revogação usam form encoding, não seguem redirects e são enviados um
 
 ## Fluxo completo de documento e assinatura
 
-1. Crie ou reutilize signatários com `signers(account).create(...)`; informe o contato do canal escolhido e `government_id` quando necessário.
+1. Crie ou reutilize signatários com `signers(account).create(...)`; informe o contato do canal escolhido e `government_id` quando necessário. Para corrigir um contato e encerrar os links já enviados a ele, faça a própria alteração com `update_cancelling_previous_links(...)` e reenvie. Quem já assinou mantém o link.
 2. Envie PDF, DOC, DOCX ou ODT (≤25 MB, ≤2000 páginas) com `documents().upload(...)` ou instancie template com IDs existentes ou contatos inline por email/nome.
 3. Salve os IDs e consulte `documents().get(...)` com prazo limite. Para uploads, aguarde `metadata_ready`. No envio por template, a API cria a solicitação de assinatura em segundo plano. Pule as etapas 4 e 5, aguarde `pending_signature` e interrompa o fluxo se receber `failed`.
 4. Adicione tags por **nome**. Escolha `Virtual` ou posicione pelo menos um campo por signatário em `Collect`. Reserve uma etapa exclusiva para cada signatário com certificado digital. Chame `assignments().estimate_cost_with_options(...)` e confira `has_sufficient_resources` e `total_credits`.
@@ -92,6 +92,8 @@ Escolha um canal de notificação. Se omitir os dois métodos, a API usa email. 
 
 Para exigir uma imagem na assinatura virtual, use `.require_signature_image(true)` em `AssignmentCreateOptions`, `TemplateDocumentOptions` ou na criação do envelope. A opção vale também para solicitações e envelopes agendados. Consulte `signer_self().me().await?.has_signature`. Em caso de `SignatureMissing`, peça ao signatário que envie a imagem com `upload_signature(SignerType::Signature, "image/png", bytes)`. Quem usa certificado digital está dispensado.
 
+Em planos pagos, `.hide_signers(true)` nas mesmas três opções impede que os signatários vejam uns aos outros. O remetente continua identificado. Acrescente `.hide_signer_count(true)` para ocultar quantos são. Signatários com certificado digital não podem participar.
+
 ### Aprovação, transferência e substituição
 
 Em planos pagos, adicione aprovadores com `AssignmentCreateOptions::default().approver(id, VerificationMethod::Email)`. Use contatos distintos e verificação por Email ou Whatsapp. Mantenha pelo menos um signatário. Todos os aprovadores precisam aprovar antes da primeira assinatura. Uma recusa interrompe o processo.
@@ -110,7 +112,7 @@ Para exigir a rolagem até o fim, defina `.require_scroll_to_end(true)` nas opç
 
 Consulte os IDs em `fields(account).list().include_standard(true).send()`. Crie uma caixa de seleção com `CreateFieldBody::new("checkbox", nome)`. Para escolha única, passe `CreateFieldBody::new("choice", nome)` e `ChoiceFieldOptions::default().choices(["Mensal", "Anual"]).display(Some(ChoiceDisplay::Radio))` para `create_with_options`. Na atualização, omita a apresentação para mantê-la ou use `.display(None)` para voltar ao menu.
 
-Posicione campos com `AssignmentEntry` e `AssignmentField` em pixels da página a 150 DPI. Cada signatário precisa das imagens de assinatura e rubrica enviadas por `upload_signature`. Leia as opções oferecidas em cada item. Alterações nas opções da definição valem para envios futuros. Após validar os valores, chame `signer_self().sign_with_values(...)` com itens criados por `SignDocumentItem::with_value` e `SignValue::{Text, Checkbox, Number, Empty}`. Caixas obrigatórias exigem `true`. Omita os campos de somente leitura.
+Posicione campos com `AssignmentEntry` e `AssignmentField` em pixels da página a 150 DPI. Cada signatário precisa das imagens de assinatura e rubrica enviadas por `upload_signature`. Leia as opções oferecidas em cada item. Para renomear um campo ou mudar sua obrigatoriedade em um único envio, use `.override_field(entrada, campo, PlacedFieldOverride::default().name("Cargo").required(false))` nas opções da solicitação. Em envelopes, informe antes o índice do documento. Alterações nas opções da definição valem para envios futuros. Após validar os valores, chame `signer_self().sign_with_values(...)` com itens criados por `SignDocumentItem::with_value` e `SignValue::{Text, Checkbox, Number, Empty}`. Caixas obrigatórias exigem `true`. Omita os campos de somente leitura.
 
 Use `tags(account).expand("in_use,documents_count,templates_count,default_for_templates_count")` para consultar o uso de tags. Os dois primeiros campos exigem acesso a todas as equipes. Consulte `account(id).get_with_signing_features()` para saber se a conta oferece Equipes e quais métodos de assinatura estão disponíveis.
 
@@ -132,11 +134,11 @@ Em planos compatíveis, o proprietário consulta `account(id).document_retention
 
 ## Templates, contratos e webhooks
 
-A criação por template aceita IDs existentes ou contatos inline com `TemplateDocumentSigner::from_email(role, email, name)`. `estimate_cost` projeta apenas campos de preço. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` com `estimate_cost_with_options` e `create_document_with_options`. CRUD e download de página de templates continuam disponíveis pelos métodos de compatibilidade.
+A criação por template aceita IDs existentes ou contatos inline com `TemplateDocumentSigner::from_email(role, email, name)`. `estimate_cost` projeta apenas campos de preço. Use `TemplateDocumentOptions::default().sign_as(role_id, capacity)` com `estimate_cost_with_options` e `create_document_with_options`. CRUD e download de página de templates continuam disponíveis pelos métodos de compatibilidade.
 
 `contracts(account)` cobre listar, ler/atualizar, família relacionada, renovar e encerrar. Campos anuláveis diferenciam omitido/valor/JSON `null`; envie o último `updated_at` para concorrência otimista. Valores do contrato devem ser finitos; use `clear_value()` para enviar null. Configure ao menos um campo na atualização. Nunca repita writes automaticamente; o acesso depende das permissões e da disponibilidade da assinatura da conta.
 
-Para webhooks assinados, crie endpoint com `signing_enabled(true)`, criptografe o `secret` retornado uma única vez e verifique o corpo **bruto** antes de parsear com `verify_webhook_signature`. Rejeite IDs de webhook repetidos no armazenamento da aplicação. Apps OAuth não podem ler um segredo existente, mas podem rotacioná-lo com `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` mantém a chave anterior por 24 horas; armazene a nova chave antes de trocar a verificação. Nunca altere endpoint existente para testar.
+Para webhooks assinados, crie endpoint com `signing_enabled(true)`, criptografe o `secret` retornado uma única vez e verifique o corpo **bruto** antes de parsear com `verify_webhook_signature`. Rejeite IDs de webhook repetidos no armazenamento da aplicação. Apps OAuth não podem ler um segredo existente, mas podem rotacioná-lo com `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` mantém a chave anterior por 24 horas; armazene a nova chave antes de trocar a verificação.
 
 ## Envelopes, assinatura incorporada e notificações
 
@@ -144,7 +146,7 @@ Use `envelopes(account)` para estimar e enviar até 20 documentos preparados em 
 
 Para definir uma qualificação em todo o envelope, monte `let request = envelopes.create(body).sign_as(id, capacity);` e consulte `request.estimate_cost().await?`. Em seguida, use `request.send()` ou `request.schedule(send_at)`. A chave de idempotência vale apenas para o envio imediato.
 
-Use `max_total_credits` em solicitações, templates ou envelopes para limitar o gasto. A recusa `CreditCeilingExceeded` não cria nem cobra nada. A criação por template ou envelope também aceita chave de idempotência. Agendamentos não aceitam chaves.
+Use `max_total_credits` em solicitações, templates ou envelopes para limitar o gasto. A recusa `CreditCeilingExceeded` não cria nem cobra nada. A criação por template ou envelope também aceita chave de idempotência, assim como uploads (`UploadDocumentRequest::idempotency_key`), signatários, tags, equipes e campos (`create_with_idempotency_key`) e contas (`create_with_options`). Com OAuth, a chave só protege a repetição se o token tiver o escopo `read` do recurso. Agendamentos não aceitam chaves.
 
 Para assinatura incorporada, configure origens exatas com `embedded_signing()`, marque o signatário de assignment/template como embedded, crie uma sessão curta e carregue sua URL no iframe. A troca é de uso único, inclusive em falha: nunca a repita. Mantenha URL e código de acesso privados; signatários embedded continuam recebendo o convite normal. Iframes aceitam verificação Email/Whatsapp; biometria e certificado usam o fluxo de assinatura hospedado.
 
@@ -156,9 +158,9 @@ Use `.plan_limit_near(true).plan_limit_reached(true)` nas preferências de email
 
 Use `assignments().schedule(document, body, options, send_at)` ou `envelopes(account).schedule(body, send_at)` para enviar entre uma hora e 90 dias depois. Novos agendamentos exigem plano pago ativo ou contrato. Expirações devem ocorrer pelo menos duas horas após o envio agendado. A criação guarda a requisição sem cobrar; a execução verifica permissões, preços e saldos atuais. Guarde o ID retornado, liste por `scheduled_sends(account)` e use `cancel(id)` ou `send_now(id)` enquanto pendente. Agendamento não aceita chave de idempotência; nunca repita criação incerta. Uma recusa de envio imediato mantém o agendamento pendente.
 
-Use `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
+Use `AssignmentCreateOptions::default().sign_as(signer, SignerCapacity::Witness)` para qualificação na página de certificação, passe as mesmas opções a `estimate_cost_with_options` e consulte `documents().signer_capacities(document)`. `set_watchers(document, ids)` substitui até dez contatos com email; uma lista vazia remove todos. Observadores recebem emails de resultado sem anexos e exigem credenciais da conta que não sejam OAuth. `notification_history(document)` inclui datas de entrega/abertura; `envelopes(account).estimate_resend_cost(envelope, signer)` estima um lembrete sem enviá-lo.
 
-Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` para lembretes automáticos por email na criação ou no agendamento de assignments. Na criação de envelope, use `.create(body).reminder(frequency).send()`; estimativas e agendamentos de envelopes usam os métodos `*_with_reminder`. Lembretes automáticos exigem plano pago, valem apenas para signatários notificados por email, saem em dias úteis e param após cinco por signatário. O signatário pode chamar `signer_self().stop_reminders()` com seu código de acesso; avisos manuais e de prazo continuam.
+Use `AssignmentCreateOptions::default().reminder(ReminderFrequency::Daily)` para lembretes automáticos por email na criação ou no agendamento de assignments. Na criação de envelope, use `.create(body).reminder(frequency).send()`; estimativas e agendamentos de envelopes usam os métodos `*_with_reminder`. Lembretes automáticos exigem plano pago, valem apenas para signatários notificados por email, saem em dias úteis e param após cinco por signatário. O signatário pode chamar `signer_self().stop_reminders()` com seu código de acesso; avisos manuais e de prazo continuam.
 
 ## Equipes, identidade da conta e idioma
 
@@ -166,7 +168,7 @@ Em planos com Equipes, `teams(account)` lista, cria (`TeamBody::new(nome)`, visi
 
 Use `templates(account).move_to_team(template_id, Some(team_id))` com `templates:write`. Todos os membros da equipe veem o template. Novos documentos herdam a equipe do template. Os anteriores permanecem onde estavam. Apenas proprietários podem passar `None` para liberar o template para toda a conta.
 
-Proprietários podem consultar `Account::require_mfa` e exigir autenticação em dois fatores no painel com `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. O proprietário precisa ativá-la primeiro no próprio perfil. Membros sem o segundo fator precisam ativá-lo para recuperar o acesso. Chaves de API e tokens OAuth de terceiros continuam funcionando. Com chave de API, use `users().me_with_accounts()` para obter o perfil e as contas. Use `account(id).upload_logo_with_result(...)` para consultar a versão, o tipo e a data do logo enviado.
+Proprietários podem consultar `Account::require_mfa` e exigir autenticação em dois fatores no painel com `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. O proprietário precisa ativá-la primeiro no próprio perfil. Membros sem o segundo fator precisam ativá-lo para recuperar o acesso. Chaves de API e tokens OAuth de terceiros continuam funcionando. Com chave de API, use `users().me_with_accounts()` para obter o perfil e as contas. Use `account(id).upload_logo_with_result(...)` para consultar a versão, o tipo e a data do logo enviado. Defina ou limpe as cores da marca com `update_with_colors(&UpdateAccountBody::new(), &AccountColors::default().primary(Some("ff8800")))`.
 
 O proprietário lê e salva a identidade da conta (CPF/CNPJ, nome, endereço e contato) com `account(id).identity()` e `update_identity(...)`; o primeiro envio exige nome, documento, telefone, email e endereço. O signatário escolhe o idioma da página e dos emails com `signer_self().set_language("en")`.
 
@@ -176,11 +178,9 @@ Builders de lista expõem `search`, `sort`, filtros, `page` e `per_page` suporta
 
 `Error::Api` preserva status HTTP, mensagem, `code()` de recusa e erros de campo, dados estruturados, `Retry-After`, headers de limite e códigos OAuth. Erros de decode informam categoria/local/tamanho, nunca o corpo. IDs de caminho não podem redirecionar a rota; redirects binários autenticados mantêm credenciais somente em HTTPS seguro e mesma origem.
 
-Valores desconhecidos são preservados onde o modelo público oferece `Other`/`Unknown`. O SDK mantém comportamentos compatíveis ao vivo, como `accountId` de assignments, extras de update de campos, rotas antigas de webhook e CRUD de templates; operações funcionais não são removidas porque um plano as recusa.
+Valores desconhecidos são preservados onde o modelo público oferece `Other`/`Unknown`.
 
 ## Validação
-
-Todos os testes commitados são offline; o teste de conexão OAuth é ignorado e interativo.
 
 ```bash
 cargo fmt --all --check
@@ -191,7 +191,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
 cargo build --all-targets --no-default-features --features native-tls --locked
 ```
 
-Execute também os testes all-target/all-feature no Rust 1.86. OTP, captura biométrica e conclusão por certificado exigem uma pessoa e não podem ser comprovados pela suíte offline.
+Execute também os testes all-target/all-feature no Rust 1.86.
 
 ## Licença
 

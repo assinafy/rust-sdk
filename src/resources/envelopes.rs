@@ -15,7 +15,7 @@ use crate::models::{
 use crate::pagination::Page;
 
 use super::assignments::validate_credit_ceiling;
-use super::{AssignmentEntry, ReminderFrequency};
+use super::{AssignmentEntry, PlacedFieldOverride, ReminderFrequency};
 
 /// A signer shared by the documents of an envelope; envelopes have no signing steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,7 +159,7 @@ impl EnvelopeDocumentBody {
                                 || !field
                                     .display_settings
                                     .as_ref()
-                                    .is_some_and(serde_json::Value::is_object)
+                                    .is_some_and(|v| v.is_object() || v.is_string())
                         })
                 })
             {
@@ -336,6 +336,9 @@ struct EnvelopeOptions {
     capacities: BTreeMap<String, SignerCapacity>,
     allow_handoff: Option<bool>,
     require_signature_image: Option<bool>,
+    hide_signers: Option<bool>,
+    hide_signer_count: Option<bool>,
+    field_overrides: Vec<(usize, usize, usize, PlacedFieldOverride)>,
 }
 
 fn envelope_payload(
@@ -355,6 +358,19 @@ fn envelope_payload(
     }
     if let Some(required) = options.require_signature_image {
         payload["require_signature_image"] = required.into();
+    }
+    super::assignments::apply_hidden_signers(
+        &mut payload,
+        options.hide_signers,
+        options.hide_signer_count,
+    );
+    for (document, entry, field, placed) in &options.field_overrides {
+        placed.apply(
+            &mut payload,
+            &format!("/documents/{document}"),
+            *entry,
+            *field,
+        )?;
     }
     if let Some(reminder) = options.reminder {
         payload["reminder"] = serde_json::to_value(reminder)?;
@@ -866,12 +882,41 @@ impl<'a> EnvelopesApi<'a> {
         envelope_id: &str,
         body: &AddEnvelopeDocumentBody,
     ) -> Result<DocumentEnvelope> {
+        self.add_document_with_overrides(envelope_id, body, &[])
+            .await
+    }
+
+    /// Add a collect document whose placed fields take their own name or
+    /// required flag: `POST /accounts/{accountId}/envelopes/{envelopeId}/documents`.
+    ///
+    /// Each override gives the zero-based position of the entry in `entries`
+    /// and of the field in that entry.
+    ///
+    /// # Request payload
+    /// ```json
+    /// {"id":"document_2","signer_ids":["signer_1"],"method":"collect","entries":[{"page_id":"page_1","fields":[{"signer_id":"signer_1","field_id":"field_1","display_settings":{"left":100,"top":100,"width":300,"height":40,"fontSize":18},"field_name":"Job title","field_required":false}]}]}
+    /// ```
+    /// # Response payload
+    /// The updated envelope, as [`add_document`](Self::add_document) returns it.
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","name":"One.pdf","status":"pending_signature"},{"id":"document_2","name":"Two.pdf","status":"pending_signature"}],"counts":{"pending_signature":2},"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// ```
+    pub async fn add_document_with_overrides(
+        &self,
+        envelope_id: &str,
+        body: &AddEnvelopeDocumentBody,
+        overrides: &[(usize, usize, PlacedFieldOverride)],
+    ) -> Result<DocumentEnvelope> {
         body.document.validate()?;
         validate_credit_ceiling(body.max_total_credits)?;
+        let mut payload = serde_json::to_value(body)?;
+        for (entry, field, placed) in overrides {
+            placed.apply(&mut payload, "", *entry, *field)?;
+        }
         let req = self
             .http
             .request_workspace(Method::POST, &self.path(&[envelope_id, "documents"])?)?
-            .json(body);
+            .json(&payload);
         self.http.send_envelope(req).await
     }
 
@@ -926,6 +971,37 @@ impl CreateEnvelopeRequest<'_> {
         self
     }
 
+    /// Hide the signers from each other on all documents, including later
+    /// additions. See
+    /// [`AssignmentCreateOptions::hide_signers`](super::AssignmentCreateOptions::hide_signers).
+    pub fn hide_signers(mut self, hide: bool) -> Self {
+        self.options.hide_signers = Some(hide);
+        self
+    }
+
+    /// Also hide how many signers there are. The API answers `400` unless
+    /// [`hide_signers`](Self::hide_signers) is on.
+    pub fn hide_signer_count(mut self, hide: bool) -> Self {
+        self.options.hide_signer_count = Some(hide);
+        self
+    }
+
+    /// Rename a placed field, or change whether it is required, on one
+    /// document. Positions are zero-based: `document` in `documents`, `entry`
+    /// in its `entries` and `field` in that entry's `fields`.
+    pub fn override_field(
+        mut self,
+        document: usize,
+        entry: usize,
+        field: usize,
+        placed: PlacedFieldOverride,
+    ) -> Self {
+        self.options
+            .field_overrides
+            .push((document, entry, field, placed));
+        self
+    }
+
     /// Set a signer's capacity on every document, including later additions.
     pub fn sign_as(mut self, id: impl Into<String>, capacity: SignerCapacity) -> Self {
         self.options.capacities.insert(id.into(), capacity);
@@ -937,7 +1013,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"hide_signers":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}]}
     /// ```
     /// # Response payload
     /// ```json
@@ -954,7 +1030,7 @@ impl CreateEnvelopeRequest<'_> {
     ///
     /// # Request payload
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"hide_signers":true,"signers":[{"id":"signer_1","sign_as":"Witness"}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"send_at":"2027-01-02T12:00:00Z"}
     /// ```
     /// # Response payload
     /// ```json
@@ -999,7 +1075,7 @@ impl CreateEnvelopeRequest<'_> {
     /// # Request payload
     /// Optional `Idempotency-Key` header, plus:
     /// ```json
-    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
+    /// {"name":"Contract","allow_handoff":true,"require_signature_image":true,"hide_signers":true,"signers":[{"id":"signer_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}],"documents":[{"id":"document_1","signer_ids":["signer_1"]}],"reminder":"weekly","max_total_credits":0}
     /// ```
     /// # Response payload
     /// ```json

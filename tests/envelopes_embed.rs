@@ -9,8 +9,8 @@ use assinafy::models::{
 };
 use assinafy::resources::{
     AddEnvelopeDocumentBody, AssignmentEntry, AssignmentField, CreateEnvelopeBody, EmbedOriginBody,
-    EnvelopeDocumentBody, EnvelopeSignerConfig, ExchangeEmbedSessionBody, ReminderFrequency,
-    UpdateEnvelopeBody,
+    EnvelopeDocumentBody, EnvelopeSignerConfig, ExchangeEmbedSessionBody, PlacedFieldOverride,
+    ReminderFrequency, UpdateEnvelopeBody,
 };
 use assinafy::{Auth, BaseUrl, Client, Error};
 use serde_json::{Value, json};
@@ -601,11 +601,53 @@ async fn envelope_collect_payload_reuses_complete_field_placements() {
     let (client, server) = mock(envelope());
     client
         .envelopes("account")
-        .add_document("envelope", &AddEnvelopeDocumentBody::new(document))
+        .add_document("envelope", &AddEnvelopeDocumentBody::new(document.clone()))
         .await
         .unwrap();
     let added = server.join().unwrap();
     assert_eq!(added.body, request.body["documents"][0]);
+
+    // Overrides land on the addressed placement, on creation and when adding.
+    let placed = PlacedFieldOverride::default()
+        .name("Job title")
+        .required(true);
+    let mut expected = added.body;
+    expected["entries"][0]["fields"][0]["field_name"] = json!("Job title");
+    expected["entries"][0]["fields"][0]["field_required"] = json!(true);
+    let (client, server) = mock(envelope());
+    client
+        .envelopes("account")
+        .add_document_with_overrides(
+            "envelope",
+            &AddEnvelopeDocumentBody::new(document.clone()),
+            &[(0, 0, placed.clone())],
+        )
+        .await
+        .unwrap();
+    assert_eq!(server.join().unwrap().body, expected);
+    let create = |client: &assinafy::Client, index| {
+        let client = client.clone();
+        let (document, placed) = (document.clone(), placed.clone());
+        async move {
+            client
+                .envelopes("account")
+                .create(CreateEnvelopeBody::new(
+                    "Contract",
+                    vec![EnvelopeSignerConfig::new("signer")],
+                    vec![document],
+                ))
+                .override_field(index, 0, 0, placed)
+                .send()
+                .await
+        }
+    };
+    let (client, server) = mock(envelope());
+    create(&client, 0).await.unwrap();
+    assert_eq!(server.join().unwrap().body["documents"][0], expected);
+    assert!(matches!(
+        create(&validation_client(), 1).await,
+        Err(Error::Validation(_))
+    ));
 }
 
 #[tokio::test]

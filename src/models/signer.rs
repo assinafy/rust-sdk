@@ -128,6 +128,53 @@ pub enum ParticipantRole {
     Other(String),
 }
 
+/// What passes to a new person when a signer hands off or is replaced.
+///
+/// Convert the JSON returned by
+/// [`replacement_preview`](crate::resources::AssignmentsApi::replacement_preview)
+/// or held in [`SignerWorkflow::handoff`] with `SignerReplacementPreview::try_from(value)?`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SignerReplacementPreview {
+    /// Pending documents that change hands together. Send their IDs back in this order.
+    pub documents: Vec<ReplacementDocument>,
+    /// How the new person is invited and verified. They need contact details for each.
+    pub channels: Vec<super::NotificationMethod>,
+    /// Cost of the new invitation. Always `0` in the signer's own read.
+    pub credits: f64,
+}
+
+/// A pending document inside [`SignerReplacementPreview`].
+#[derive(Clone, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ReplacementDocument {
+    /// Document identifier.
+    pub id: String,
+    /// Document name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl std::fmt::Debug for ReplacementDocument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplacementDocument")
+            .field("id", &self.id)
+            .field("name", &self.name.as_ref().map(|_| "**redacted**"))
+            .finish()
+    }
+}
+
+impl TryFrom<serde_json::Value> for SignerReplacementPreview {
+    type Error = crate::Error;
+
+    fn try_from(value: serde_json::Value) -> crate::Result<Self> {
+        // serde's message can quote the value, which holds private data.
+        serde_json::from_value(value).map_err(|_| {
+            crate::Error::UnexpectedResponse("not a signer replacement preview".into())
+        })
+    }
+}
+
 /// Verified participant's role and current transfer scope.
 #[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -136,6 +183,7 @@ pub struct SignerWorkflow {
     pub role: ParticipantRole,
     /// Current transfer scope, or `None` when transfer is unavailable.
     /// Preserve the pending document order and required contact channels.
+    /// Convert it with [`SignerReplacementPreview::try_from`].
     #[serde(default)]
     pub handoff: Option<serde_json::Value>,
 }

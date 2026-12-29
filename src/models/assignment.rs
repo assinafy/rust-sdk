@@ -296,9 +296,15 @@ pub struct AssignmentSigner {
     /// Language the signer chose for the signing page and e-mails, if any.
     #[serde(default)]
     pub language: Option<String>,
+    /// `Approver` on a document's `current_signer` who reviews instead of signing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<super::ParticipantRole>,
+    /// Whether the sender lets this `current_signer` hand the document off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_handoff: Option<bool>,
 }
 
-fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(super) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -381,9 +387,14 @@ pub struct AssignmentItem {
     /// Signer the item is assigned to.
     #[serde(default)]
     pub signer: Option<AssignmentItemSigner>,
-    /// Field definition, if applicable.
+    /// Field definition, if applicable, with the name and required flag the
+    /// document was sent with.
     #[serde(default)]
     pub field: Option<AssignmentItemField>,
+    /// Name this document gave the field, already in `field.name`; `None` when
+    /// it keeps its definition's.
+    #[serde(default)]
+    pub field_name: Option<String>,
     /// Display settings for the item. Genuinely polymorphic on the wire
     /// (an array when unset, an object when configured), so it stays
     /// untyped.
@@ -507,6 +518,14 @@ pub struct Assignment {
     /// Direct signing URLs.
     #[serde(default)]
     pub signing_urls: Vec<SigningUrl>,
+    /// Whether the signers are hidden from each other. A signer's code then
+    /// reads only their own entries in `signers`, `copy_receivers` and `summary`.
+    #[serde(default)]
+    pub hide_signers: bool,
+    /// Whether the number of signers is hidden too. A signer's code then reads
+    /// a `summary` that counts only them and a `step` of 1.
+    #[serde(default)]
+    pub hide_signer_count: bool,
     /// Completion timestamp, outside the published contract; present when returned.
     #[serde(default)]
     pub completed_at: Option<serde_json::Value>,

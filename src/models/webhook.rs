@@ -91,7 +91,8 @@ pub struct WebhookDispatch {
     pub resource: Option<String>,
     /// Dispatch identifier.
     pub id: String,
-    /// Event name.
+    /// Event name; empty when its activity no longer exists.
+    #[serde(default, deserialize_with = "super::assignment::null_as_default")]
     pub event: String,
     /// Source activity identifier.
     #[serde(default)]
@@ -185,8 +186,8 @@ pub struct WebhookEndpoint {
     /// Label that tells endpoints apart.
     #[serde(default)]
     pub name: Option<String>,
-    /// Destination URL.
-    #[serde(default)]
+    /// Destination URL; empty on an endpoint switched off before it was set up.
+    #[serde(default, deserialize_with = "super::assignment::null_as_default")]
     pub url: String,
     /// Contact email for delivery-failure notices.
     #[serde(default)]

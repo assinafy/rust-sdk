@@ -1,12 +1,16 @@
 mod common;
 
 use assinafy::models::{
-    ArtifactName, DocumentContractDetails, PublicDocument, SignDocumentItem, SignerType,
+    ArtifactName, DocumentContractDetails, NotificationMethod, PublicDocument, SignDocumentItem,
+    SignerReplacementPreview, SignerType,
 };
 use assinafy::resources::{
-    CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, ListDocumentsRequest,
-    SignMultipleDocumentsBody, UpdateEnvelopeBody, UpdateFieldBody, ValidateFieldEntry,
-    VerifyCodeBody,
+    AccountColors, AssignmentCreateOptions, ChoiceFieldOptions, CreateAccountBody,
+    CreateAssignmentBody, CreateDocumentFromTemplateBody, CreateEnvelopeBody, CreateFieldBody,
+    CreateSignerBody, CreateTagBody, EnvelopeDocumentBody, EnvelopeSignerConfig,
+    ListDocumentsRequest, SearchDocumentsRequest, SignMultipleDocumentsBody, TeamBody,
+    TemplateDocumentOptions, TemplateDocumentSigner, UpdateAccountBody, UpdateEnvelopeBody,
+    UpdateFieldBody, UploadDocumentRequest, ValidateFieldEntry, VerifyCodeBody,
 };
 use assinafy::{Auth, Client, Error};
 use common::{Request, mock, mock_response, validation_client};
@@ -861,7 +865,7 @@ async fn verified_participants_use_only_the_signer_code_and_explicit_scroll_stat
         (
             "signer",
             ParticipantRole::Signer,
-            json!({"document_ids":["b","a"],"channels":["Email"],"extra":"sentinel-private"}),
+            json!({"documents":[{"id":"b","name":"sentinel-private"},{"id":"a"}],"channels":["Email"],"credits":0}),
         ),
         (
             "future",
@@ -874,6 +878,14 @@ async fn verified_participants_use_only_the_signer_code_and_explicit_scroll_stat
         assert_eq!(workflow.role, expected);
         assert!(!format!("{workflow:?}").contains("sentinel-private"));
         assert_eq!(workflow.handoff, (!scope.is_null()).then_some(scope));
+        if let Some(handoff) = workflow.handoff {
+            let handoff = SignerReplacementPreview::try_from(handoff).unwrap();
+            assert!(!format!("{handoff:?}").contains("sentinel-private"));
+            let ids: Vec<_> = handoff.documents.iter().map(|d| d.id.as_str()).collect();
+            assert_eq!(ids, ["b", "a"]);
+            assert_eq!(handoff.channels, [NotificationMethod::Email]);
+            assert_eq!(handoff.credits, 0.0);
+        }
         let req = server.join().unwrap();
         check_signer(&req, "GET", "/v1/signers/workflow");
         assert!(req.body.is_null());
@@ -914,7 +926,7 @@ async fn verified_participants_use_only_the_signer_code_and_explicit_scroll_stat
 async fn replacement_preserves_the_preview_and_targets_the_original_signer() {
     use assinafy::resources::ReplaceSignerBody;
     let path = "/v1/documents/doc/signers/current/replacement";
-    let preview = json!({"document_ids":["doc","a"],"channels":["Email"],"cost":0,"extra":true});
+    let preview = json!({"documents":[{"id":"doc","name":"a.pdf"}],"channels":["Whatsapp"],"credits":0.45,"extra":true});
     let (client, server) = mock(preview.clone());
     let result = api_key(&client)
         .assignments()
@@ -922,6 +934,11 @@ async fn replacement_preserves_the_preview_and_targets_the_original_signer() {
         .await
         .unwrap();
     assert_eq!(result, preview);
+    let typed = SignerReplacementPreview::try_from(result).unwrap();
+    assert_eq!(typed.documents[0].name.as_deref(), Some("a.pdf"));
+    assert_eq!(typed.credits, 0.45);
+    let error = SignerReplacementPreview::try_from(json!({"documents":"sentinel-private"}));
+    assert!(!error.unwrap_err().to_string().contains("sentinel-private"));
     let req = server.join().unwrap();
     check(&req, "GET", path);
     assert!(req.body.is_null());
@@ -1059,4 +1076,335 @@ async fn workflow_refusals_preserve_plan_and_verification_codes() {
         assert_eq!(error.code(), Some(code));
         server.join().unwrap();
     }
+}
+
+#[tokio::test]
+async fn signer_update_can_cancel_links_already_sent() {
+    use assinafy::resources::UpdateSignerBody;
+    let body = UpdateSignerBody::new().email("user@example.invalid");
+    let reply = json!({"id":"signer","full_name":"Maria Silva"});
+    let (client, server) = mock(reply.clone());
+    api_key(&client)
+        .signers("acc")
+        .update("signer", &body)
+        .await
+        .unwrap();
+    let req = server.join().unwrap();
+    assert_eq!(req.body, json!({"email":"user@example.invalid"}));
+
+    let (client, server) = mock(reply);
+    api_key(&client)
+        .signers("acc")
+        .update_cancelling_previous_links("signer", &body)
+        .await
+        .unwrap();
+    let req = server.join().unwrap();
+    check(&req, "PUT", "/v1/accounts/acc/signers/signer");
+    assert_eq!(
+        req.body,
+        json!({"email":"user@example.invalid","cancel_previous_links":true})
+    );
+}
+
+#[tokio::test]
+async fn assignments_report_hidden_signers_and_renamed_fields() {
+    let (client, server) = mock(json!([
+        {"id":"hidden","hide_signers":true,"hide_signer_count":true,
+         "items":[{"id":"item","field":{"id":"field","name":"Job title"},"field_name":"Job title"}]},
+        {"id":"plain","items":[{"id":"item","field_name":null}]}
+    ]));
+    let page = api_key(&client)
+        .assignments()
+        .list("acc")
+        .send()
+        .await
+        .unwrap();
+    server.join().unwrap();
+    let [hidden, plain] = page.data.as_slice() else {
+        panic!("two assignments expected");
+    };
+    assert!(hidden.hide_signers && hidden.hide_signer_count);
+    assert_eq!(hidden.items[0].field_name.as_deref(), Some("Job title"));
+    assert!(!plain.hide_signers && !plain.hide_signer_count);
+    assert_eq!(plain.items[0].field_name, None);
+}
+
+#[tokio::test]
+async fn creations_send_the_idempotency_key_only_when_given() {
+    let field = json!({"id":"field","type":"text","name":"Name"});
+    let team = json!({"id":"team","name":"Legal","visibility":"team"});
+    macro_rules! creates {
+        ($data:expr, $path:expr, $client:ident, $keyed:expr, $plain:expr) => {{
+            let (mock_client, server) = mock($data);
+            let $client = api_key(&mock_client);
+            $keyed.await.unwrap();
+            let request = server.join().unwrap();
+            check(&request, "POST", $path);
+            assert_eq!(request.headers["idempotency-key"], "Key-1");
+            let (mock_client, server) = mock($data);
+            let $client = api_key(&mock_client);
+            $plain.await.unwrap();
+            let request = server.join().unwrap();
+            assert!(!request.headers.contains_key("idempotency-key"));
+        }};
+    }
+    let account = CreateAccountBody::new("Example Workspace");
+    creates!(
+        json!({"id":"account","name":"Example Workspace"}),
+        "/v1/accounts",
+        client,
+        client.accounts_api().create_with_options(
+            &account,
+            &AccountColors::default(),
+            Some("Key-1")
+        ),
+        client.accounts_api().create(&account)
+    );
+    let body = TeamBody::new("Legal");
+    creates!(
+        team.clone(),
+        "/v1/accounts/account/teams",
+        client,
+        client
+            .teams("account")
+            .create_with_idempotency_key(&body, "Key-1"),
+        client.teams("account").create(&body)
+    );
+    let body = CreateTagBody::new("Contracts");
+    creates!(
+        json!({"id":"tag","name":"Contracts"}),
+        "/v1/accounts/account/tags",
+        client,
+        client
+            .tags("account")
+            .create_with_idempotency_key(&body, "Key-1"),
+        client.tags("account").create(&body)
+    );
+    let body = CreateSignerBody::new("Maria Silva");
+    creates!(
+        json!({"id":"signer","full_name":"Maria Silva"}),
+        "/v1/accounts/account/signers",
+        client,
+        client
+            .signers("account")
+            .create_with_idempotency_key(&body, "Key-1"),
+        client.signers("account").create(&body)
+    );
+    let body = CreateFieldBody::new("text", "Name");
+    creates!(
+        field.clone(),
+        "/v1/accounts/account/fields",
+        client,
+        client.fields("account").create_with_idempotency_key(
+            &body,
+            &ChoiceFieldOptions::default(),
+            "Key-1"
+        ),
+        client.fields("account").create(&body)
+    );
+    let upload = || UploadDocumentRequest::from_bytes("contract.pdf", &b"%PDF"[..]);
+    creates!(
+        document(),
+        "/v1/accounts/account/documents",
+        client,
+        client
+            .documents()
+            .upload("account", upload().idempotency_key("Key-1")),
+        client.documents().upload("account", upload())
+    );
+}
+
+#[tokio::test]
+async fn account_colors_distinguish_a_value_from_null_and_omission() {
+    let account = json!({"id":"account","name":"Example Workspace"});
+    let colors = AccountColors::default().primary(Some("ff8800"));
+    let (client, server) = mock(account.clone());
+    api_key(&client)
+        .accounts_api()
+        .create_with_options(&CreateAccountBody::new("Example Workspace"), &colors, None)
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "POST", "/v1/accounts");
+    assert_eq!(
+        request.body,
+        json!({"name":"Example Workspace","primary_color":"ff8800"})
+    );
+    let (client, server) = mock(account);
+    api_key(&client)
+        .account("account")
+        .update_with_colors(&UpdateAccountBody::new(), &colors.secondary(None))
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "PUT", "/v1/accounts/account");
+    assert_eq!(
+        request.body,
+        json!({"primary_color":"ff8800","secondary_color":null})
+    );
+}
+
+#[tokio::test]
+async fn an_estimate_with_an_approver_identifies_the_signers() {
+    use assinafy::models::{AssignmentMethod, VerificationMethod};
+    for body in [
+        CreateAssignmentBody::new(AssignmentMethod::Virtual, ["signer"]),
+        CreateAssignmentBody::new(AssignmentMethod::Virtual, ["unused"])
+            .legacy_signer_ids(["signer"]),
+    ] {
+        let (client, server) = mock(json!({"total_credits":0,"has_sufficient_resources":true}));
+        api_key(&client)
+            .assignments()
+            .estimate_cost_with_options(
+                "document",
+                &body,
+                &AssignmentCreateOptions::default().approver("reviewer", VerificationMethod::Email),
+            )
+            .await
+            .unwrap();
+        let payload = server.join().unwrap().body;
+        assert_eq!(payload["signers"], json!([{"id":"signer"}]));
+        assert_eq!(payload["approvers"][0]["id"], "reviewer");
+    }
+}
+
+#[tokio::test]
+async fn template_options_reach_every_signer_sharing_a_role() {
+    let (client, server) = mock(json!({"total_credits":0,"has_sufficient_resources":true}));
+    api_key(&client)
+        .templates("account")
+        .estimate_cost_with_options(
+            "template",
+            &CreateDocumentFromTemplateBody::default().signers([
+                TemplateDocumentSigner::existing("role", "first").step(1),
+                TemplateDocumentSigner::existing("role", "second").step(2),
+            ]),
+            &TemplateDocumentOptions::default()
+                .sign_as("role", assinafy::models::SignerCapacity::Party)
+                .embedded_role("role"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        server.join().unwrap().body["signers"],
+        json!([
+            {"role_id":"role","step":1,"embedded":true,"sign_as":"Party"},
+            {"role_id":"role","step":2,"embedded":true,"sign_as":"Party"}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn compact_signer_documents_take_every_filter_and_page() {
+    let (client, server) = mock(json!([document()]));
+    api_key(&client)
+        .signer_self()
+        .list_documents_as_workspace("signer")
+        .compact()
+        .status("pending_signature,certificated")
+        .method("virtual")
+        .search("contract")
+        .tags(["tag_1", "tag_2"])
+        .sort("-updated_at")
+        .page(2)
+        .per_page(50)
+        .send()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/signers/signer/documents/search");
+    for (name, value) in [
+        ("status", "pending_signature,certificated"),
+        ("method", "virtual"),
+        ("search", "contract"),
+        ("tags", "tag_1,tag_2"),
+        ("sort", "-updated_at"),
+        ("page", "2"),
+        ("per-page", "50"),
+    ] {
+        assert_eq!(query(&request, name), [value]);
+    }
+}
+
+#[tokio::test]
+async fn search_and_template_lists_send_their_published_filters() {
+    let (client, server) = mock(json!([]));
+    api_key(&client)
+        .documents()
+        .search(
+            "account",
+            SearchDocumentsRequest::new("")
+                .method("collect")
+                .tags(["tag_1", "tag_2"]),
+        )
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/accounts/account/documents/search");
+    assert_eq!(query(&request, "method"), ["collect"]);
+    assert_eq!(query(&request, "tags"), ["tag_1,tag_2"]);
+
+    let (client, server) = mock(json!([]));
+    api_key(&client)
+        .templates("account")
+        .list()
+        .expand_default_document_tags()
+        .send()
+        .await
+        .unwrap();
+    let request = server.join().unwrap();
+    check(&request, "GET", "/v1/accounts/account/templates");
+    assert_eq!(query(&request, "expand"), ["default_document_tags"]);
+}
+
+#[tokio::test]
+async fn webhook_rows_decode_a_null_event_and_a_null_url() {
+    let (client, server) = mock(json!([{"id":"dispatch","event":null}]));
+    let page = api_key(&client)
+        .webhooks("account")
+        .list_dispatches()
+        .send()
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(page.data[0].event, "");
+
+    let (client, server) = mock(json!([{"id":"endpoint","url":null,"email":null}]));
+    let page = api_key(&client)
+        .webhooks("account")
+        .list_endpoints()
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(page[0].url, "");
+}
+
+#[test]
+fn origin_location_and_current_signer_role_are_kept() {
+    let activity: assinafy::models::Activity = serde_json::from_value(json!({
+        "id":1,"event":"document_viewed","message":"Viewed","created_at":"2026-12-01T12:00:00Z",
+        "origin":{"ip":"192.0.2.1","user-agent":"Example","location":{"country":"Brazil"}}
+    }))
+    .unwrap();
+    assert!(!format!("{activity:?}").contains("Brazil"));
+    assert_eq!(
+        activity.origin.unwrap().location.unwrap()["country"],
+        "Brazil"
+    );
+    let current = |signer: Value| {
+        let mut data = document();
+        data["current_signer"] = signer;
+        serde_json::from_value::<assinafy::models::Document>(data)
+            .unwrap()
+            .current_signer
+            .unwrap()
+    };
+    assert_eq!(
+        current(json!({"id":"signer","role":"approver"})).role,
+        Some(assinafy::models::ParticipantRole::Approver)
+    );
+    assert_eq!(
+        current(json!({"id":"signer","allow_handoff":true})).allow_handoff,
+        Some(true)
+    );
 }

@@ -236,7 +236,8 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         self
     }
 
-    /// Sort expression. Outside the published contract; sent only when set.
+    /// Sort by `created_at` or `delivered`; prefix with `-` for descending
+    /// (`-created_at` is the default).
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -260,13 +261,13 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
         self
     }
 
-    /// Only entries after this Unix timestamp.
+    /// Only entries at or after this Unix timestamp. `0` or below filters nothing.
     pub fn from_timestamp(mut self, from: i64) -> Self {
         self.from = Some(from);
         self
     }
 
-    /// Only entries before this Unix timestamp.
+    /// Only entries at or before this Unix timestamp. `0` or below filters nothing.
     pub fn to_timestamp(mut self, to: i64) -> Self {
         self.to = Some(to);
         self
@@ -419,7 +420,8 @@ impl<'a> WebhooksApi<'a> {
     ///
     /// # Response payload
     ///
-    /// `data` is `null` when no subscription has been registered.
+    /// With no endpoint the API answers an empty configuration, so check
+    /// whether `url` is `None`.
     ///
     /// ```json
     /// {

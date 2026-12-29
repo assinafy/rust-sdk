@@ -82,7 +82,7 @@ impl<'a> UsersApi<'a> {
 
     /// Read the profile and workspace memberships in one `GET /users/self` request.
     /// Direct profile responses yield an empty account list. OAuth tokens receive
-    /// `403`. Use [`crate::Client::accounts_api`] with `account:read` for OAuth.
+    /// `403`. Use [`crate::Client::accounts_api`] for OAuth.
     ///
     /// # Request payload
     /// No request body or query parameters.

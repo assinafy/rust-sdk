@@ -4,6 +4,36 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.20.0] - 2026-12-29
+
+### Added
+
+- Assignments, template documents and envelopes can hide signers from each
+  other with `hide_signers` and `hide_signer_count`.
+- `PlacedFieldOverride` renames a placed field or changes whether it is required
+  for one assignment or envelope document.
+- Uploads and the creation of signers, tags, teams, fields and workspaces accept
+  an idempotency key.
+- `signers(account).update_cancelling_previous_links(...)` closes signing links
+  already sent when a contact is corrected.
+- `AccountColors` sets or clears the workspace brand colors. Logos accept WebP.
+- `SignerReplacementPreview` gives typed access to replacement and handoff previews.
+- Signer document lists offer a compact, paged search, and filter by tags with
+  workspace credentials.
+  Document search filters by method and tags. Template lists can include the
+  default document tags.
+- Activities expose the location of their origin. A signing document's current
+  signer exposes its role and whether it can hand off.
+
+### Fixed
+
+- Assignment estimates include signer IDs, as required with approvers.
+- Template estimates include signing steps and embedded signers.
+- Template signer options apply to every signer sharing a role.
+- Template editor fields accept numbers and `true`. Empty text is refused before
+  sending.
+- Webhook lists decode deliveries without an event and endpoints without a URL.
+
 ## [3.19.0] - 2026-12-24
 
 ### Added

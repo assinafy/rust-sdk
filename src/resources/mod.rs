@@ -76,16 +76,16 @@ mod users;
 mod webhooks;
 
 pub use accounts::{
-    AccountApi, AccountsApi, CreateAccountBody, DocumentStatsQuery, NotificationSenderType,
-    UpdateAccountBody, UpdateAccountIdentityBody, UpdateNotificationPolicyBody,
-    UpdateNotificationPolicyEvents, UploadLogoRequest,
+    AccountApi, AccountColors, AccountsApi, CreateAccountBody, DocumentStatsQuery,
+    NotificationSenderType, UpdateAccountBody, UpdateAccountIdentityBody,
+    UpdateNotificationPolicyBody, UpdateNotificationPolicyEvents, UploadLogoRequest,
 };
 pub use activities::{ActivitiesApi, ListActivitiesRequest};
 pub use assignments::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, AssignmentsApi,
     CreateAssignmentBody, CreateAssignmentSigner, DIGITAL_CERTIFICATE_REQUIRES_VIRTUAL_CODE,
     EstimateAssignmentCostBody, IdentityReviewBody, IdentityReviewDecision, ListAssignmentsRequest,
-    ReminderFrequency, ReplaceSignerBody,
+    PlacedFieldOverride, ReminderFrequency, ReplaceSignerBody,
 };
 pub use contracts::{
     ContractsApi, ListContractsRequest, RenewContractBody, TerminateContractBody,

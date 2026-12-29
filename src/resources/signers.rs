@@ -84,7 +84,8 @@ impl CreateSignerBody {
 /// document: the API answers `400 Bad Request` naming the offending
 /// document(s). Unverified in-flight requests do not block the change; their
 /// access and verification codes are rotated, invalidating links and codes
-/// already sent, and the resend endpoint delivers the new ones.
+/// already sent, and the resend endpoint delivers the new ones. Links that need
+/// no code keep working: see [`SignersApi::update_cancelling_previous_links`].
 ///
 /// # Request payload
 ///
@@ -176,8 +177,8 @@ impl<'a> ListSignersRequest<'a> {
         self
     }
 
-    /// Sort expression. Outside the published contract; sent only when set,
-    /// and the API may ignore it.
+    /// Sort by `full_name` (the default) or `updated_at`; prefix with `-` for
+    /// descending.
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
         self
@@ -193,7 +194,7 @@ impl<'a> ListSignersRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20, "search": "Maria"}
+    /// {"page": 1, "per-page": 20, "search": "Maria", "sort": "-updated_at"}
     /// ```
     ///
     /// # Response payload
@@ -274,10 +275,47 @@ impl<'a> SignersApi<'a> {
     /// }
     /// ```
     pub async fn create(&self, body: &CreateSignerBody) -> Result<Signer> {
+        self.create_inner(body, None).await
+    }
+
+    /// Create a signer with an idempotency key.
+    ///
+    /// `POST /accounts/{account_id}/signers`.
+    ///
+    /// Retrying with the same `Idempotency-Key` after a lost response returns
+    /// what the first request created and creates nothing, whatever the body
+    /// says. Use a new key for each signer you mean to create. While the first
+    /// request is still running the API answers `409 IdempotencyKeyInUse`. An
+    /// empty key, or an OAuth token without the resource's `read` scope, gives
+    /// no such protection.
+    ///
+    /// # Request payload
+    ///
+    /// Header: `Idempotency-Key: unique-signer-key`.
+    ///
+    /// ```json
+    /// {"full_name":"Maria Silva","email":"user@example.invalid"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"resource":"signer","id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"government_id":null,"has_accepted_terms":false}}
+    /// ```
+    pub async fn create_with_idempotency_key(
+        &self,
+        body: &CreateSignerBody,
+        idempotency_key: &str,
+    ) -> Result<Signer> {
+        self.create_inner(body, Some(idempotency_key)).await
+    }
+
+    async fn create_inner(&self, body: &CreateSignerBody, key: Option<&str>) -> Result<Signer> {
         let path = self
             .http
             .path(&["accounts", self.account_id.as_str(), "signers"])?;
         let req = self.http.request(Method::POST, &path)?.json(body);
+        let req = super::with_idempotency_key(req, key);
         self.http.send_envelope(req).await
     }
 
@@ -380,6 +418,55 @@ impl<'a> SignersApi<'a> {
             signer_id.as_ref(),
         ])?;
         let req = self.http.request(Method::PUT, &path)?.json(body);
+        self.http.send_envelope(req).await
+    }
+
+    /// Update a signer and stop the signing links already sent through a
+    /// changed channel.
+    ///
+    /// `PUT /accounts/{account_id}/signers/{signer_id}` with
+    /// `cancel_previous_links: true`. [`update`](Self::update) leaves working
+    /// the links that open a document without a code to type (digital
+    /// certificate and identity document verification). This replaces them when
+    /// `email` or `whatsapp_phone_number` changes. Nothing is sent: resend the
+    /// request to deliver the new link. A signer who has signed keeps theirs.
+    /// The API answers `400` when the body clears the address or number.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// { "email": "user@example.invalid", "cancel_previous_links": true }
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// { "status": 200, "message": "", "data": {
+    ///   "resource": "signer", "id": "19f805d5a8319e0a753d92a9f4f",
+    ///   "full_name": "Maria Silva", "email": "user@example.invalid",
+    ///   "whatsapp_phone_number": null, "government_id": null, "has_accepted_terms": false } }
+    /// ```
+    pub async fn update_cancelling_previous_links(
+        &self,
+        signer_id: impl AsRef<str>,
+        body: &UpdateSignerBody,
+    ) -> Result<Signer> {
+        #[derive(Serialize)]
+        struct Payload<'a> {
+            #[serde(flatten)]
+            body: &'a UpdateSignerBody,
+            cancel_previous_links: bool,
+        }
+        let path = self.http.path(&[
+            "accounts",
+            self.account_id.as_str(),
+            "signers",
+            signer_id.as_ref(),
+        ])?;
+        let req = self.http.request(Method::PUT, &path)?.json(&Payload {
+            body,
+            cancel_previous_links: true,
+        });
         self.http.send_envelope(req).await
     }
 

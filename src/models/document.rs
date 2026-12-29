@@ -413,9 +413,8 @@ pub struct DocumentVerification {
 /// Public, unauthenticated view of a document returned by
 /// `GET /public/documents/{document_id}`.
 ///
-/// The current API documents the full [`Document`] shape. All fields other
-/// than `id` and `name` remain optional here because a reduced form returns
-/// only `resource`, `id`, `name`, `page_count`, and `created_by`.
+/// The API returns `resource`, `id`, `name`, `page_count` and `created_by`.
+/// Every field other than `id` and `name` is optional and filled when returned.
 #[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PublicDocument {

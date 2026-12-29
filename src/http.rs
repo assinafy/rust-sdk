@@ -608,11 +608,12 @@ pub(crate) const DOCUMENT_TYPES: &[(&str, &str)] = &[
     ("odt", "application/vnd.oasis.opendocument.text"),
 ];
 
-/// Logo images: PNG (the default) or JPEG.
+/// Logo images: PNG (the default), JPEG or WebP.
 pub(crate) const IMAGE_TYPES: &[(&str, &str)] = &[
     ("png", "image/png"),
     ("jpg", "image/jpeg"),
     ("jpeg", "image/jpeg"),
+    ("webp", "image/webp"),
 ];
 
 /// The single multipart `file` part shared by the upload request types.
@@ -681,6 +682,7 @@ mod tests {
         assert_eq!(mime("contract", DOCUMENT_TYPES), "application/pdf");
         assert_eq!(mime("logo.jpeg", IMAGE_TYPES), "image/jpeg");
         assert_eq!(mime("logo.JPG", IMAGE_TYPES), "image/jpeg");
+        assert_eq!(mime("logo.webp", IMAGE_TYPES), "image/webp");
         assert_eq!(mime("logo.pdf", IMAGE_TYPES), "image/png");
         assert_eq!(mime("archive.tar.gz", IMAGE_TYPES), "image/png");
     }

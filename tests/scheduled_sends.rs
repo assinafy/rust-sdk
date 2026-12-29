@@ -5,7 +5,8 @@ use assinafy::models::{
 };
 use assinafy::resources::{
     AssignmentCreateOptions, AssignmentEntry, AssignmentField, CreateAssignmentBody,
-    CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, ReminderFrequency,
+    CreateEnvelopeBody, EnvelopeDocumentBody, EnvelopeSignerConfig, PlacedFieldOverride,
+    ReminderFrequency,
 };
 use assinafy::{Auth, Error};
 use common::{Request, mock, validation_client};
@@ -67,7 +68,7 @@ async fn capacities_are_applied_to_the_correct_signer_without_changing_default_p
             "POST",
             "/v1/documents/document/assignments/estimate-cost"
         ),
-        json!({"method":"virtual","signers":[{"embedded":true},{"sign_as":"Witness"}]})
+        json!({"method":"virtual","signers":[{"id":"signer","embedded":true},{"id":"witness","sign_as":"Witness"}]})
     );
     assert_eq!(
         serde_json::to_value(body()).unwrap(),
@@ -101,7 +102,10 @@ async fn only_immediate_assignment_creation_accepts_an_idempotency_key() {
         .unwrap();
     let request = server.join().unwrap();
     assert!(!request.headers.contains_key("idempotency-key"));
-    assert_eq!(request.body, json!({"method":"virtual","signers":[{},{}]}));
+    assert_eq!(
+        request.body,
+        json!({"method":"virtual","signers":[{"id":"signer"},{"id":"witness"}]})
+    );
     assert!(matches!(
         validation_client()
             .assignments()
@@ -471,21 +475,28 @@ fn scheduled_send_models_preserve_new_states_and_nullable_fields() {
 #[tokio::test]
 async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
     use SignerCapacity::{Sign, Witness};
+    let placed = |signer| {
+        AssignmentField::new(signer, "field")
+            .display_settings(json!({"left":100,"top":100,"width":300,"height":40,"fontSize":18}))
+    };
     let body = CreateAssignmentBody::new(AssignmentMethod::Collect, ["a", "b"]).entries(vec![
-        AssignmentEntry::new(
-            "p1",
-            vec![
-                AssignmentField::new("a", "field"),
-                AssignmentField::new("b", "field"),
-            ],
-        ),
-        AssignmentEntry::new("p2", vec![AssignmentField::new("a", "field")]),
+        AssignmentEntry::new("p1", vec![placed("a"), placed("b")]),
+        AssignmentEntry::new("p2", vec![placed("a")]),
     ]);
     let options = AssignmentCreateOptions::default()
         .sign_in_two_capacities("a", Sign, Witness, [Witness, Sign])
         .approver("first", VerificationMethod::Email)
         .approver("second", VerificationMethod::Whatsapp)
         .allow_handoff(false)
+        .hide_signers(true)
+        .hide_signer_count(false)
+        .override_field(
+            1,
+            0,
+            PlacedFieldOverride::default()
+                .name("Job title")
+                .required(false),
+        )
         .embedded_signer("a")
         .sign_as("b", Witness)
         .require_signature_image(false)
@@ -520,6 +531,18 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
         }
         let payload = server.join().unwrap().body;
         assert_eq!(payload["allow_handoff"], false);
+        assert_eq!(payload["hide_signers"], true);
+        assert_eq!(payload["hide_signer_count"], false);
+        assert_eq!(
+            payload["entries"][1]["fields"][0]["field_name"],
+            "Job title"
+        );
+        assert_eq!(payload["entries"][1]["fields"][0]["field_required"], false);
+        assert!(
+            payload["entries"][0]["fields"][0]
+                .get("field_name")
+                .is_none()
+        );
         assert_eq!(
             payload["approvers"],
             json!([
@@ -549,6 +572,15 @@ async fn dual_capacities_keep_one_contact_and_map_collect_fields_in_order() {
         );
     }
     let client = validation_client();
+    let misplaced =
+        AssignmentCreateOptions::default().override_field(1, 1, PlacedFieldOverride::default());
+    assert!(matches!(
+        client
+            .assignments()
+            .create_with_options("doc", &body, &misplaced)
+            .await,
+        Err(Error::Validation(_))
+    ));
     for fields in [
         vec![Sign],
         vec![Sign, Sign],
@@ -593,6 +625,8 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
             .create(body)
             .require_signature_image(true)
             .allow_handoff(true)
+            .hide_signers(true)
+            .hide_signer_count(true)
             .sign_as("a", SignerCapacity::Witness)
             .reminder(ReminderFrequency::Weekly);
         match operation {
@@ -610,6 +644,8 @@ async fn envelope_capacities_reach_estimates_creation_and_schedules() {
         assert_eq!(payload["signers"], json!([{"id":"a","sign_as":"Witness"}]));
         assert_eq!(payload["require_signature_image"], true);
         assert_eq!(payload["allow_handoff"], true);
+        assert_eq!(payload["hide_signers"], true);
+        assert_eq!(payload["hide_signer_count"], true);
         assert_eq!(payload["reminder"], "weekly");
         assert_eq!(
             payload.get("max_total_credits").is_some(),

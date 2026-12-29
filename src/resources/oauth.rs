@@ -829,8 +829,9 @@ impl<'a> OAuthApi<'a> {
     /// the RFC 7636 grammar; a `redirect_uri` mismatch; a refresh token that
     /// was already used, went 30 days without a refresh, or was retired
     /// because the user approved the app again with different permissions),
-    /// `invalid_target`, `unsupported_grant_type`, or `invalid_client` on a
-    /// `401`. `invalid_grant` on a refresh means the connection is over: mark
+    /// `invalid_request`, `invalid_scope`, `invalid_target`,
+    /// `unsupported_grant_type`, or `invalid_client` on a `401`. A `429` carries
+    /// the wait in [`Error::retry_after`](crate::Error::retry_after). `invalid_grant` on a refresh means the connection is over: mark
     /// it disconnected and send the user through the authorization flow
     /// again instead of retrying.
     ///
@@ -875,7 +876,7 @@ impl<'a> OAuthApi<'a> {
     /// `POST /oauth/revoke` (RFC 7009). Every token outcome answers `200` —
     /// including a token that does not exist, is already revoked, or is
     /// malformed — so the endpoint cannot be used to probe whether a token
-    /// exists. Only failed client authentication returns `401`
+    /// exists. Failed client authentication returns `401`
     /// `invalid_client`.
     ///
     /// When a user disconnects, revoke their current refresh token, then

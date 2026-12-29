@@ -363,11 +363,7 @@ async fn verification_methods_work_on_assignment_and_template_create_and_estimat
                 "POST",
                 &format!("/v1/documents/document/assignments{suffix}"),
             );
-            let mut signer = json!({"verification_method":verification_wire, "notification_methods":[notification_wire]});
-            signer["step"] = json!(1);
-            if !estimate {
-                signer["id"] = json!("signer");
-            }
+            let signer = json!({"id":"signer", "step":1, "verification_method":verification_wire, "notification_methods":[notification_wire]});
             assert_eq!(
                 request.body,
                 json!({"method":"virtual", "signers":[signer]})
@@ -408,10 +404,9 @@ async fn verification_methods_work_on_assignment_and_template_create_and_estimat
                 "POST",
                 &format!("/v1/accounts/account/templates/template/documents{suffix}"),
             );
-            let mut signer = json!({"role_id":"role", "verification_method":verification_wire, "notification_methods":[notification_wire]});
+            let mut signer = json!({"role_id":"role", "step":1, "verification_method":verification_wire, "notification_methods":[notification_wire]});
             if !estimate {
                 signer["id"] = json!("signer");
-                signer["step"] = json!(1);
             }
             assert_eq!(request.body, json!({"signers":[signer]}));
         }
@@ -746,10 +741,9 @@ async fn template_capacity_is_keyed_by_role_and_channel_rules_apply_to_estimates
                 .unwrap();
         }
         let payload = server.join().unwrap().body;
-        let mut expected = json!({"role_id":"role","sign_as":"Party"});
+        let mut expected = json!({"role_id":"role","embedded":true,"sign_as":"Party"});
         if !estimate {
             expected["id"] = json!("contact");
-            expected["embedded"] = json!(true);
         }
         assert_eq!(
             payload,

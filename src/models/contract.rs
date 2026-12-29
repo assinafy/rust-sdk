@@ -154,7 +154,7 @@ pub struct DocumentContract {
     /// References to the contract in external systems.
     #[serde(default)]
     pub external_references: Vec<ContractExternalReference>,
-    /// Expanded document, included only when requested by the list endpoint.
+    /// Expanded document, included when a list or family read requests it.
     #[serde(default)]
     pub document: Option<Document>,
     /// Instruments related to these terms, included by single/family reads.

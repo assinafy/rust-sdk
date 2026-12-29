@@ -85,7 +85,8 @@ pub struct Template {
     #[serde(default)]
     pub tags: Vec<Tag>,
     /// Tags that will be automatically applied to documents created from this
-    /// template. Only returned by the single-template endpoint.
+    /// template. Always on the single-template read; elsewhere only when
+    /// expanded.
     #[serde(default)]
     pub default_document_tags: Vec<TemplateTagRef>,
     /// Creation timestamp.

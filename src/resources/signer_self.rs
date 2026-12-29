@@ -248,7 +248,7 @@ impl DeclineMultipleDocumentsBody {
     }
 }
 
-/// Builder for `GET /signers/{signer_id}/documents`.
+/// Builder for `GET /signers/{signer_id}/documents` and its `/search` form.
 #[derive(Debug)]
 #[must_use = "a request builder does nothing until `.send()` is awaited"]
 pub struct ListSignerDocumentsRequest<'a> {
@@ -262,6 +262,8 @@ pub struct ListSignerDocumentsRequest<'a> {
     sort: Option<String>,
     workspace: bool,
     envelope_id: Option<String>,
+    tags: Vec<String>,
+    compact: bool,
 }
 
 impl<'a> ListSignerDocumentsRequest<'a> {
@@ -283,32 +285,47 @@ impl<'a> ListSignerDocumentsRequest<'a> {
         self
     }
 
-    /// Compatibility filter by document status. Not in the published contract,
-    /// so the API may ignore it; sent only when set.
+    /// Filter by document status. Separate several with commas to match any.
     pub fn status<S: Into<String>>(mut self, status: S) -> Self {
         self.status = Some(status.into());
         self
     }
 
-    /// Compatibility filter by assignment method. Not in the published
-    /// contract, so the API may ignore it; sent only when set.
+    /// Filter by signature method: `virtual` or `collect`.
     pub fn method<S: Into<String>>(mut self, method: S) -> Self {
         self.method = Some(method.into());
         self
     }
 
-    /// Compatibility free-text search term. Not in the published contract for
-    /// this route, so the API may ignore it;
-    /// [`SignerSelfApi::search_documents`] is the documented search.
+    /// Match part of the document's name or of the signer's name or e-mail, or
+    /// the signer's whole CPF or CNPJ.
     pub fn search<S: Into<String>>(mut self, search: S) -> Self {
         self.search = Some(search.into());
         self
     }
 
-    /// Compatibility sort expression. Not in the published contract, so the
-    /// API may ignore it; sent only when set.
+    /// Only documents that have all these tag IDs. The API ignores it with a
+    /// signer access code.
+    pub fn tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sort by `name` or `updated_at`; prefix with `-` for descending
+    /// (`-updated_at` is the default).
     pub fn sort<S: Into<String>>(mut self, sort: S) -> Self {
         self.sort = Some(sort.into());
+        self
+    }
+
+    /// Read `GET /signers/{signer_id}/documents/search` instead: the same
+    /// filters and paging, with a compact form of each document.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -320,7 +337,7 @@ impl<'a> ListSignerDocumentsRequest<'a> {
     /// parameters are URL-encoded; only configured filters are sent.
     ///
     /// ```json
-    /// {"page": 1, "per-page": 20}
+    /// {"page": 1, "per-page": 20, "status": "pending_signature", "method": "virtual", "search": "contract", "tags": "tag_1,tag_2", "sort": "-updated_at"}
     /// ```
     ///
     /// # Response payload
@@ -356,9 +373,11 @@ impl<'a> ListSignerDocumentsRequest<'a> {
     /// }
     /// ```
     pub async fn send(self) -> Result<Page<Document>> {
-        let path = self
-            .http
-            .path(&["signers", self.signer_id.as_str(), "documents"])?;
+        let mut segments = vec!["signers", self.signer_id.as_str(), "documents"];
+        if self.compact {
+            segments.push("search");
+        }
+        let path = self.http.path(&segments)?;
         let mut req = if self.workspace {
             self.http.request_workspace(Method::GET, &path)?
         } else {
@@ -377,6 +396,9 @@ impl<'a> ListSignerDocumentsRequest<'a> {
         }
         if let Some(v) = self.search {
             q.push(("search", v));
+        }
+        if !self.tags.is_empty() {
+            q.push(("tags", self.tags.join(",")));
         }
         if let Some(v) = self.sort {
             q.push(("sort", v));
@@ -409,8 +431,9 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// # Response payload
     /// `handoff` is null when the participant cannot transfer the documents.
+    /// Convert it with [`SignerReplacementPreview::try_from`](crate::models::SignerReplacementPreview).
     /// ```json
-    /// {"status":200,"message":"","data":{"role":"approver","handoff":null}}
+    /// {"status":200,"message":"","data":{"role":"signer","handoff":{"documents":[{"id":"doc_1","name":"contract.pdf"}],"channels":["Email"],"credits":0}}}
     /// ```
     pub async fn workflow(&self) -> Result<SignerWorkflow> {
         let req = self.http.request_signer(Method::GET, "signers/workflow")?;
@@ -426,10 +449,9 @@ impl<'a> SignerSelfApi<'a> {
     /// {"document_ids":["doc_1"],"full_name":"Maria Silva","reason":"Authorized representative","email":"user@example.invalid"}
     /// ```
     /// # Response payload
-    /// HTTP 200 expires the old pending links. The server's `data` is returned unchanged.
-    /// Its shape is unspecified. This example shows an empty result.
+    /// HTTP 200 expires the old pending links. `data` is an empty list.
     /// ```json
-    /// {"status":200,"message":"","data":null}
+    /// {"status":200,"message":"","data":[]}
     /// ```
     pub async fn handoff(&self, body: &HandoffBody) -> Result<serde_json::Value> {
         super::assignments::validate_transfer(&body.document_ids, &body.reason)?;
@@ -453,10 +475,9 @@ impl<'a> SignerSelfApi<'a> {
     /// {"scrolled_to_end":true}
     /// ```
     /// # Response payload
-    /// HTTP 200 records approval. The server's `data` is returned unchanged.
-    /// Its shape is unspecified. This example shows an empty result.
+    /// HTTP 200 records approval. `data` is an empty list.
     /// ```json
-    /// {"status":200,"message":"","data":null}
+    /// {"status":200,"message":"","data":[]}
     /// ```
     pub async fn approve(&self, scrolled_to_end: Option<bool>) -> Result<serde_json::Value> {
         let mut req = self.http.request_signer(Method::POST, "signers/approve")?;
@@ -896,8 +917,8 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// The assignment as the signer reads it: no `signing_urls`, only the
     /// signer's own `items`, and the other parties' contact details and ID
-    /// numbers null. The published schema has no fixed properties, so the SDK
-    /// preserves it as [`serde_json::Value`].
+    /// numbers null. Decode it as [`crate::models::Assignment`]
+    /// when you need typed fields.
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
@@ -1129,13 +1150,17 @@ impl<'a> SignerSelfApi<'a> {
             sort: None,
             workspace,
             envelope_id: None,
+            tags: Vec::new(),
+            compact: false,
         }
     }
 
     /// Search a signer's documents (lightweight).
     ///
-    /// `GET /signers/{signer_id}/documents/search?search={term}`. The route
-    /// takes no page parameters; every match arrives in one response.
+    /// `GET /signers/{signer_id}/documents/search?search={term}`. Returns
+    /// the first page of 20. For later pages or other filters use
+    /// [`list_documents`](Self::list_documents) with
+    /// [`compact`](ListSignerDocumentsRequest::compact).
     ///
     /// # Request payload
     ///
@@ -1176,9 +1201,11 @@ impl<'a> SignerSelfApi<'a> {
         signer_id: S,
         term: T,
     ) -> Result<Page<Document>> {
-        let path = self.search_path(signer_id.as_ref())?;
-        let req = self.http.request_signer(Method::GET, &path)?;
-        self.send_search(req, term.as_ref()).await
+        self.list_documents(signer_id.as_ref())
+            .compact()
+            .search(term.as_ref())
+            .send()
+            .await
     }
 
     /// Search a signer's documents with the workspace credential (API key or
@@ -1205,22 +1232,11 @@ impl<'a> SignerSelfApi<'a> {
         signer_id: S,
         term: T,
     ) -> Result<Page<Document>> {
-        let path = self.search_path(signer_id.as_ref())?;
-        let req = self.http.request_workspace(Method::GET, &path)?;
-        self.send_search(req, term.as_ref()).await
-    }
-
-    fn search_path(&self, signer_id: &str) -> Result<String> {
-        self.http
-            .path(&["signers", signer_id, "documents", "search"])
-    }
-
-    async fn send_search(
-        &self,
-        req: reqwest::RequestBuilder,
-        term: &str,
-    ) -> Result<Page<Document>> {
-        self.http.send_paged(req.query(&[("search", term)])).await
+        self.list_documents_as_workspace(signer_id.as_ref())
+            .compact()
+            .search(term.as_ref())
+            .send()
+            .await
     }
 
     /// Sign multiple virtual documents at once.
@@ -1645,12 +1661,12 @@ impl SignerSelfApi<'_> {
         term: impl AsRef<str>,
         envelope_id: impl AsRef<str>,
     ) -> Result<Page<Document>> {
-        let path = self.search_path(signer_id.as_ref())?;
-        let req = self
-            .http
-            .request_signer(Method::GET, &path)?
-            .query(&[("envelope_id", envelope_id.as_ref())]);
-        self.send_search(req, term.as_ref()).await
+        self.list_documents(signer_id.as_ref())
+            .compact()
+            .search(term.as_ref())
+            .envelope_id(envelope_id.as_ref())
+            .send()
+            .await
     }
     /// Search a signer's envelope documents with a workspace API key or user token.
     /// `GET /signers/{signer_id}/documents/search`.
@@ -1668,11 +1684,11 @@ impl SignerSelfApi<'_> {
         term: impl AsRef<str>,
         envelope_id: impl AsRef<str>,
     ) -> Result<Page<Document>> {
-        let path = self.search_path(signer_id.as_ref())?;
-        let req = self
-            .http
-            .request_workspace(Method::GET, &path)?
-            .query(&[("envelope_id", envelope_id.as_ref())]);
-        self.send_search(req, term.as_ref()).await
+        self.list_documents_as_workspace(signer_id.as_ref())
+            .compact()
+            .search(term.as_ref())
+            .envelope_id(envelope_id.as_ref())
+            .send()
+            .await
     }
 }

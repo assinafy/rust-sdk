@@ -73,7 +73,7 @@ impl<'a> ListActivitiesRequest<'a> {
     ///       "event": "document_uploaded",
     ///       "message": "Documento criado.",
     ///       "payload": [],
-    ///       "origin": { "ip": "203.0.113.10", "user-agent": "curl/8.7.1" },
+    ///       "origin": { "ip": "203.0.113.10", "user-agent": "curl/8.7.1", "location": { "city": "Curitiba", "country": "Brazil" } },
     ///       "created_at": "2026-07-20T16:30:21Z"
     ///     }
     ///   ]

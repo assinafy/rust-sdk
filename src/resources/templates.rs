@@ -56,6 +56,7 @@ pub struct ListTemplatesRequest<'a> {
     sort: Option<String>,
     status: Option<String>,
     tags: Vec<String>,
+    default_document_tags: bool,
 }
 
 impl<'a> ListTemplatesRequest<'a> {
@@ -99,12 +100,18 @@ impl<'a> ListTemplatesRequest<'a> {
         self
     }
 
+    /// Include [`Template::default_document_tags`] in each template.
+    pub fn expand_default_document_tags(mut self) -> Self {
+        self.default_document_tags = true;
+        self
+    }
+
     /// Execute the request.
     ///
     /// `GET /accounts/{account_id}/templates`. Pagination is carried in
     /// `X-Pagination-*` response headers; the body is the enveloped array.
-    /// List items omit `resource` and `default_document_tags`;
-    /// [`TemplatesApi::get`] returns both.
+    /// List items omit `resource`, and `default_document_tags` unless
+    /// [`expand_default_document_tags`](Self::expand_default_document_tags) is set.
     ///
     /// # Request payload
     ///
@@ -158,6 +165,9 @@ impl<'a> ListTemplatesRequest<'a> {
         }
         if !self.tags.is_empty() {
             q.push(("tags", self.tags.join(",")));
+        }
+        if self.default_document_tags {
+            q.push(("expand", "default_document_tags".into()));
         }
         req = req.query(&q);
         self.http.send_paged(req).await
@@ -335,9 +345,8 @@ pub struct EditorField {
     /// Field identifier, matching the `field_id` of an editor field on the
     /// template.
     pub field_id: String,
-    /// Value to assign to the field. The endpoint requires a string;
-    /// the broad JSON type remains for source compatibility and is validated
-    /// by [`TemplatesApi::create_document`] before a request is sent.
+    /// Value to assign to the field: non-empty text, a number or `true`.
+    /// [`TemplatesApi::create_document`] refuses anything else before sending.
     pub value: serde_json::Value,
 }
 
@@ -355,13 +364,12 @@ fn validate_create_document(body: &CreateDocumentFromTemplateBody) -> Result<()>
             "every template document signer must have an id or email".into(),
         ));
     }
-    if let Some(field) = body
-        .editor_fields
-        .iter()
-        .find(|field| !field.value.is_string())
-    {
+    if let Some(field) = body.editor_fields.iter().find(|field| match &field.value {
+        serde_json::Value::String(text) => text.is_empty(),
+        value => !value.is_number() && value.as_bool() != Some(true),
+    }) {
         return Err(Error::Config(format!(
-            "template editor field `{}` value must be a string",
+            "template editor field `{}` value must be non-empty text, a number or true",
             field.field_id
         )));
     }
@@ -388,6 +396,10 @@ pub struct TemplateDocumentOptions {
     pub idempotency_key: Option<String>,
     /// Require a signature image on the resulting assignment, except for certificate signers.
     pub require_signature_image: Option<bool>,
+    /// Hide the signers from each other.
+    pub hide_signers: Option<bool>,
+    /// Also hide how many signers there are. Needs `hide_signers`.
+    pub hide_signer_count: Option<bool>,
     /// Template role IDs whose signers should use embedded sessions.
     pub embedded_role_ids: Vec<String>,
     /// Certificate capacities keyed by signing role ID.
@@ -405,7 +417,21 @@ impl TemplateDocumentOptions {
         self
     }
 
-    /// Set the capacity of a signing role on the certificate page.
+    /// Hide the signers from each other, as
+    /// [`AssignmentCreateOptions::hide_signers`](super::AssignmentCreateOptions::hide_signers) does.
+    pub fn hide_signers(mut self, hide: bool) -> Self {
+        self.hide_signers = Some(hide);
+        self
+    }
+
+    /// Also hide how many signers there are. The API answers `400` unless
+    /// [`hide_signers`](Self::hide_signers) is on.
+    pub fn hide_signer_count(mut self, hide: bool) -> Self {
+        self.hide_signer_count = Some(hide);
+        self
+    }
+
+    /// Set the certificate-page capacity of every signer in a signing role.
     pub fn sign_as(mut self, role_id: impl Into<String>, capacity: SignerCapacity) -> Self {
         self.role_capacities.insert(role_id.into(), capacity);
         self
@@ -415,11 +441,15 @@ impl TemplateDocumentOptions {
         &self,
         body: &CreateDocumentFromTemplateBody,
         payload: &mut serde_json::Value,
-        embedded: &[String],
     ) -> Result<()> {
         if let Some(required) = self.require_signature_image {
             payload["require_signature_image"] = required.into();
         }
+        super::assignments::apply_hidden_signers(
+            payload,
+            self.hide_signers,
+            self.hide_signer_count,
+        );
         for signer in &body.signers {
             super::assignments::validate_notification(
                 signer.verification_method.as_ref(),
@@ -430,7 +460,7 @@ impl TemplateDocumentOptions {
             payload,
             body.signers.iter().map(|s| s.role_id.as_str()),
             &self.role_capacities,
-            embedded,
+            &self.embedded_role_ids,
         )
     }
 
@@ -446,7 +476,7 @@ impl TemplateDocumentOptions {
         self
     }
 
-    /// Mark the signer assigned to a template role as embedded.
+    /// Mark every signer assigned to a template role as embedded.
     pub fn embedded_role(mut self, role_id: impl Into<String>) -> Self {
         self.embedded_role_ids.push(role_id.into());
         self
@@ -489,7 +519,9 @@ pub struct CreateDocumentFromTemplateBody {
     /// document does not expire.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
-    /// Role → signer bindings (one entry per template role).
+    /// Role → contact bindings: at least one entry per signer role (several
+    /// contacts can share one), and one per copy receiver who should get the
+    /// certified document. The editor role takes none.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub signers: Vec<TemplateDocumentSigner>,
     /// Editor-filled field values.
@@ -561,7 +593,7 @@ impl CreateDocumentFromTemplateBody {
 ///
 /// Kept as an alias for source compatibility. Before sending, the SDK projects
 /// it onto the documented pricing fields: each signer's `role_id`,
-/// `verification_method`, and `notification_methods`. Create-only document and
+/// `verification_method`, `notification_methods` and `step`. Create-only document and
 /// signer data are never emitted to the estimate endpoint.
 pub type EstimateTemplateCostBody = CreateDocumentFromTemplateBody;
 
@@ -572,6 +604,8 @@ struct EstimateTemplateSignerPayload<'a> {
     verification_method: Option<&'a crate::models::VerificationMethod>,
     #[serde(skip_serializing_if = "Option::is_none")]
     notification_methods: Option<&'a Vec<crate::models::NotificationMethod>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -589,6 +623,7 @@ impl<'a> From<&'a EstimateTemplateCostBody> for EstimateTemplatePayload<'a> {
                     role_id: &signer.role_id,
                     verification_method: signer.verification_method.as_ref(),
                     notification_methods: signer.notification_methods.as_ref(),
+                    step: signer.step,
                 })
                 .collect(),
         }
@@ -626,6 +661,7 @@ impl<'a> TemplatesApi<'a> {
             sort: None,
             status: None,
             tags: Vec::new(),
+            default_document_tags: false,
         }
     }
 
@@ -944,7 +980,7 @@ impl<'a> TemplatesApi<'a> {
     /// Optional header: `Idempotency-Key: unique-document-key`.
     ///
     /// ```json
-    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true,"sign_as":"Witness"}],"require_signature_image":true,"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
+    /// {"signers":[{"role_id":"fa8c14f32d732271e071998246e","id":"fa8c140cb49b79f940aab95fddd","embedded":true,"sign_as":"Witness"}],"require_signature_image":true,"hide_signers":true,"max_total_credits":1.5,"team_id":"10a3f2c4e5d6b7a8c9d0e1f2a3b4"}
     /// ```
     ///
     /// # Response payload
@@ -967,7 +1003,7 @@ impl<'a> TemplatesApi<'a> {
         if let Some(team_id) = &options.team_id {
             payload["team_id"] = serde_json::json!(team_id);
         }
-        options.apply(body, &mut payload, &options.embedded_role_ids)?;
+        options.apply(body, &mut payload)?;
         let path = self.http.path(&[
             "accounts",
             self.account_id.as_str(),
@@ -1024,11 +1060,11 @@ impl<'a> TemplatesApi<'a> {
 
     /// Check role capacities while estimating a template document.
     /// `POST /accounts/{account_id}/templates/{template_id}/documents/estimate-cost`.
-    /// Contacts, embedded flags, team and spending controls are omitted.
+    /// Contacts, team and spending controls are omitted.
     ///
     /// # Request payload
     /// ```json
-    /// {"require_signature_image":true,"signers":[{"role_id":"role_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
+    /// {"require_signature_image":true,"hide_signers":true,"signers":[{"role_id":"role_1","sign_as":"Witness","verification_method":"Email","notification_methods":["Email"]}]}
     /// ```
     /// # Response payload
     /// ```json
@@ -1049,7 +1085,7 @@ impl<'a> TemplatesApi<'a> {
             "estimate-cost",
         ])?;
         let mut payload = serde_json::to_value(EstimateTemplatePayload::from(body))?;
-        options.apply(body, &mut payload, &[])?;
+        options.apply(body, &mut payload)?;
         let req = self.http.request(Method::POST, &path)?.json(&payload);
         self.http.send_envelope(req).await
     }
@@ -1081,21 +1117,35 @@ mod tests {
                 "signers": [{
                     "role_id": "role-id",
                     "verification_method": "Whatsapp",
-                    "notification_methods": ["Whatsapp"]
+                    "notification_methods": ["Whatsapp"],
+                    "step": 2
                 }]
             })
         );
     }
 
     #[test]
-    fn create_document_rejects_non_string_editor_values_before_sending() {
-        let body = CreateDocumentFromTemplateBody::default()
-            .signers([TemplateDocumentSigner::existing("role-id", "signer-id")])
-            .editor_fields([EditorField::new("field-id", 42)]);
-        assert!(matches!(
-            validate_create_document(&body),
-            Err(Error::Config(_))
-        ));
+    fn create_document_accepts_only_the_editor_values_the_api_takes() {
+        let body = |value: serde_json::Value| {
+            CreateDocumentFromTemplateBody::default()
+                .signers([TemplateDocumentSigner::existing("role-id", "signer-id")])
+                .editor_fields([EditorField::new("field-id", value)])
+        };
+        for value in ["text".into(), 42.into(), 1.5.into(), true.into()] {
+            assert!(validate_create_document(&body(value)).is_ok());
+        }
+        for value in [
+            "".into(),
+            false.into(),
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            serde_json::json!({}),
+        ] {
+            assert!(matches!(
+                validate_create_document(&body(value)),
+                Err(Error::Config(_))
+            ));
+        }
     }
 
     #[test]

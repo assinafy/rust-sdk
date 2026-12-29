@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.19"
+assinafy = "3.20"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -55,7 +55,7 @@ Production is the default; `BaseUrl::custom(...)` selects another API base URL. 
 
 ## OAuth 2.1 with PKCE
 
-Register an exact HTTPS callback under Settings → OAuth applications. Public clients have no secret; protected servers use Confidential and add `.client_secret(...)`. Request only needed scopes; include `account:read` to identify the workspace, `openid` for userinfo, and `offline_access` only for refresh.
+Register an exact HTTPS callback under Settings → OAuth applications. Public clients have no secret; protected servers use Confidential and add `.client_secret(...)`. Request only needed scopes; `accounts_api().list()` identifies the workspace without any. Add `account:read` for its details, `openid` for userinfo, and `offline_access` only for refresh.
 
 1. Read `oauth().protected_resource_metadata()`, then `authorization_server_metadata(...)`.
 2. Generate fresh `PkceChallenge`, state, and optional OIDC nonce; keep them in the initiating session for one attempt.
@@ -70,7 +70,7 @@ Token and revocation requests are form-encoded, never redirected, and sent once.
 
 ## Complete document and signing flow
 
-1. Create or reuse signers with `signers(account).create(...)`; provide the contact required by the selected channel and `government_id` when needed.
+1. Create or reuse signers with `signers(account).create(...)`; provide the contact required by the selected channel and `government_id` when needed. To correct a contact and stop the links already sent to it, make the change itself with `update_cancelling_previous_links(...)`, then resend. Signers who have signed keep their link.
 2. Upload a PDF, DOC, DOCX or ODT file (≤25 MB, ≤2000 pages) with `documents().upload(...)`, or instantiate a template with existing signer IDs or inline email/name contacts.
 3. Persist IDs and poll `documents().get(...)` with a deadline. For uploads, wait for `metadata_ready`. Template sends create the assignment in the background. Skip steps 4–5 for those, wait for `pending_signature`, and stop on `failed`.
 4. Add tags by **name**. Choose `Virtual` or place at least one field per signer for `Collect`. Give each certificate signer a separate step. Call `assignments().estimate_cost_with_options(...)` and check `has_sufficient_resources` and `total_credits`.
@@ -92,6 +92,8 @@ Use one notification channel. If you omit both settings, the API uses email. If 
 
 Set `.require_signature_image(true)` on `AssignmentCreateOptions`, `TemplateDocumentOptions` or the envelope creation request to require an image for virtual signing. It also applies to scheduled assignments and envelopes. Check `signer_self().me().await?.has_signature`. On `SignatureMissing`, have the signer upload their image with `upload_signature(SignerType::Signature, "image/png", bytes)`. Certificate signers are exempt.
 
+On paid plans, `.hide_signers(true)` on the same three keeps signers from seeing each other. The sender is still named. Add `.hide_signer_count(true)` to hide how many there are. Certificate signers cannot take part.
+
 ### Approvals, handoff and replacement
 
 On paid plans, add reviewers with `AssignmentCreateOptions::default().approver(id, VerificationMethod::Email)`. Each needs a distinct contact and Email or Whatsapp verification. Keep at least one signer. Everyone must approve before signing begins. A rejection stops the document.
@@ -110,7 +112,7 @@ To require scrolling, set `.require_scroll_to_end(true)` on assignment options w
 
 Use `fields(account).list().include_standard(true).send()` to find field IDs. Create a checkbox with `CreateFieldBody::new("checkbox", name)`. For a choice, pass `CreateFieldBody::new("choice", name)` and `ChoiceFieldOptions::default().choices(["Monthly", "Annual"]).display(Some(ChoiceDisplay::Radio))` to `create_with_options`. On update, omit display to keep it or use `.display(None)` to restore the menu.
 
-Place fields with `AssignmentEntry` and `AssignmentField` in 150-DPI page pixels. Each signer needs both signature and initials images via `upload_signature`. Read the offered choices from each assignment item. Changes to a field definition affect future assignments. After validation, call `signer_self().sign_with_values(...)` with items built by `SignDocumentItem::with_value` and `SignValue::{Text, Checkbox, Number, Empty}`. Required checkboxes must be true. Omit read-only fields.
+Place fields with `AssignmentEntry` and `AssignmentField` in 150-DPI page pixels. Each signer needs both signature and initials images via `upload_signature`. Read the offered choices from each assignment item. To rename a field or change whether it is required in one request only, use `.override_field(entry, field, PlacedFieldOverride::default().name("Job title").required(false))` on the assignment options. Envelopes take the document index first. Changes to a field definition affect future assignments. After validation, call `signer_self().sign_with_values(...)` with items built by `SignDocumentItem::with_value` and `SignValue::{Text, Checkbox, Number, Empty}`. Required checkboxes must be true. Omit read-only fields.
 
 Use `tags(account).expand("in_use,documents_count,templates_count,default_for_templates_count")` to request usage with tag results. The first two fields require visibility into every team. Check `account(id).get_with_signing_features()` for Teams and signing capabilities.
 
@@ -132,11 +134,11 @@ Owners on eligible plans read `account(id).document_retention()` and set the per
 
 ## Templates, contracts, and webhooks
 
-Template document creation accepts existing signer IDs or inline `TemplateDocumentSigner::from_email(role, email, name)` contacts. `estimate_cost` projects only pricing fields. Use `TemplateDocumentOptions::sign_as(role_id, capacity)` with `estimate_cost_with_options` and `create_document_with_options`. Template CRUD and page download remain available through the compatibility methods.
+Template document creation accepts existing signer IDs or inline `TemplateDocumentSigner::from_email(role, email, name)` contacts. `estimate_cost` projects only pricing fields. Use `TemplateDocumentOptions::default().sign_as(role_id, capacity)` with `estimate_cost_with_options` and `create_document_with_options`. Template CRUD and page download remain available through the compatibility methods.
 
 `contracts(account)` covers list, get/update, related family, renew, and terminate. Nullable update fields distinguish omitted/value/JSON `null`; pass the last `updated_at` for optimistic concurrency. Contract values must be finite; use `clear_value()` to send null. Set at least one field on an update. Never retry writes automatically; access depends on workspace permissions and subscription availability.
 
-For signed webhooks, create an endpoint with `signing_enabled(true)`, encrypt the one-time returned `secret`, and verify the **raw** body before parsing with `verify_webhook_signature`. Reject replayed webhook IDs in application storage. OAuth apps cannot read an existing secret, but can rotate it with `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` retains the previous key for 24 hours; store the new key before switching verification. Never modify an existing endpoint for a test.
+For signed webhooks, create an endpoint with `signing_enabled(true)`, encrypt the one-time returned `secret`, and verify the **raw** body before parsing with `verify_webhook_signature`. Reject replayed webhook IDs in application storage. OAuth apps cannot read an existing secret, but can rotate it with `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` retains the previous key for 24 hours; store the new key before switching verification.
 
 ## Envelopes, embedded signing, and notifications
 
@@ -144,7 +146,7 @@ Use `envelopes(account)` to estimate and send up to 20 prepared documents in one
 
 For a capacity shared across all documents, build `let request = envelopes.create(body).sign_as(id, capacity);` and call `request.estimate_cost().await?`. Then use `request.send()` or `request.schedule(send_at)`. An idempotency key applies only to immediate creation.
 
-Set `max_total_credits` on assignments, templates or envelopes to cap spending. A `CreditCeilingExceeded` refusal creates and charges nothing. Template and envelope creation also support idempotency keys. Scheduling never does.
+Set `max_total_credits` on assignments, templates or envelopes to cap spending. A `CreditCeilingExceeded` refusal creates and charges nothing. Template and envelope creation also support idempotency keys, as do uploads (`UploadDocumentRequest::idempotency_key`), signers, tags, teams and fields (`create_with_idempotency_key`) and workspaces (`create_with_options`). With OAuth, a key only protects a retry if the token has the resource's `read` scope. Scheduling never does.
 
 For embedded signing, configure exact origins with `embedded_signing()`, mark the assignment/template signer embedded, create a short-lived session, and load its URL in the iframe. Exchange is single-use, even on failure: never retry it. Keep the session URL and signer access code private; embedded signers still receive the normal invitation. Iframes support Email/Whatsapp verification; biometric and certificate completion use the hosted signing flow.
 
@@ -156,9 +158,9 @@ Use `.plan_limit_near(true).plan_limit_reached(true)` on email preferences for F
 
 Use `assignments().schedule(document, body, options, send_at)` or `envelopes(account).schedule(body, send_at)` to defer sending by one hour to 90 days. New schedules require an active paid plan or contract. Expirations must be at least two hours after the scheduled time. Creation stores the request without charging; execution checks current permissions, prices and balances. Keep the returned ID, list through `scheduled_sends(account)`, and use `cancel(id)` or `send_now(id)` while pending. Scheduling has no idempotency key; never repeat an uncertain creation. A send-now refusal leaves it pending.
 
-Set `AssignmentCreateOptions::sign_as(signer, SignerCapacity::Witness)` for certificate-page capacities, use the same options with `estimate_cost_with_options`, and read stored capacities with `documents().signer_capacities(document)`. `set_watchers(document, ids)` replaces up to ten email contacts; an empty list clears them. Watchers receive outcome emails without attachments and require workspace credentials other than OAuth. `notification_history(document)` includes delivery/open timestamps; `envelopes(account).estimate_resend_cost(envelope, signer)` prices a reminder without sending it.
+Set `AssignmentCreateOptions::default().sign_as(signer, SignerCapacity::Witness)` for certificate-page capacities, use the same options with `estimate_cost_with_options`, and read stored capacities with `documents().signer_capacities(document)`. `set_watchers(document, ids)` replaces up to ten email contacts; an empty list clears them. Watchers receive outcome emails without attachments and require workspace credentials other than OAuth. `notification_history(document)` includes delivery/open timestamps; `envelopes(account).estimate_resend_cost(envelope, signer)` prices a reminder without sending it.
 
-Use `AssignmentCreateOptions::reminder(ReminderFrequency::Daily)` for automatic email reminders on assignment creation or scheduling. Envelope creation uses `.create(body).reminder(frequency).send()`; envelope estimates and scheduled sends use their `*_with_reminder` methods. Automatic reminders require a paid plan, apply only to email-notified signers, run on weekdays, and stop after five per signer. A signer can call `signer_self().stop_reminders()` with their access code; manual and deadline notices continue.
+Use `AssignmentCreateOptions::default().reminder(ReminderFrequency::Daily)` for automatic email reminders on assignment creation or scheduling. Envelope creation uses `.create(body).reminder(frequency).send()`; envelope estimates and scheduled sends use their `*_with_reminder` methods. Automatic reminders require a paid plan, apply only to email-notified signers, run on weekdays, and stop after five per signer. A signer can call `signer_self().stop_reminders()` with their access code; manual and deadline notices continue.
 
 ## Teams, workspace identity, and language
 
@@ -166,7 +168,7 @@ On plans with Teams, `teams(account)` lists, creates (`TeamBody::new(name)`, vis
 
 Use `templates(account).move_to_team(template_id, Some(team_id))` with `templates:write`. Every team member can see the template. New documents inherit its team. Earlier documents stay in place. Only owners can pass `None` to make the template workspace-wide.
 
-Owners can read `Account::require_mfa` and set the dashboard login policy with `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. Enable two-factor authentication on the owner account first. Members without it must enable it to regain access. API keys and third-party OAuth tokens are unaffected. With an API key, use `users().me_with_accounts()` for the profile and memberships. Use `account(id).upload_logo_with_result(...)` for the stored logo version, type and timestamp.
+Owners can read `Account::require_mfa` and set the dashboard login policy with `account(id).update_with_mfa(&UpdateAccountBody::new(), true)`. Enable two-factor authentication on the owner account first. Members without it must enable it to regain access. API keys and third-party OAuth tokens are unaffected. With an API key, use `users().me_with_accounts()` for the profile and memberships. Use `account(id).upload_logo_with_result(...)` for the stored logo version, type and timestamp. Set or clear the brand colors with `update_with_colors(&UpdateAccountBody::new(), &AccountColors::default().primary(Some("ff8800")))`.
 
 The owner reads and saves the workspace identity (CPF/CNPJ, name, address and contact) with `account(id).identity()` and `update_identity(...)`; the first save requires name, taxpayer ID, phone, email and address. A signer chooses the language of the signing page and e-mails with `signer_self().set_language("en")`.
 
@@ -176,11 +178,9 @@ List builders expose supported `search`, `sort`, filter, `page`, and `per_page` 
 
 `Error::Api` preserves HTTP status, server message, refusal `code()` and field errors, structured data, `Retry-After`, rate-limit headers, and OAuth error codes. Decode errors report category/location/body length, never the response body. Caller-supplied path IDs cannot retarget a route; authenticated binary redirects keep credentials only on safe same-origin HTTPS URLs.
 
-Unknown documented response values are retained where the public model supports an `Other`/`Unknown` variant. The SDK preserves live compatibility behavior such as assignment `accountId`, field update extras, old webhook subscription routes, and template CRUD; it does not remove working operations merely because a plan rejects them.
+Unknown documented response values are retained where the public model supports an `Other`/`Unknown` variant.
 
 ## Validation
-
-All committed tests are offline; the OAuth connection test is ignored and interactive.
 
 ```bash
 cargo fmt --all --check
@@ -191,7 +191,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
 cargo build --all-targets --no-default-features --features native-tls --locked
 ```
 
-Run the all-target/all-feature tests on Rust 1.86 as well. Interactive OTP, biometric capture, and certificate completion require a person and cannot be proven by the offline suite.
+Run the all-target/all-feature tests on Rust 1.86 as well.
 
 ## License
 

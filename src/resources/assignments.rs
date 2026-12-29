@@ -36,7 +36,8 @@ pub enum IdentityReviewDecision {
 pub struct IdentityReviewBody {
     /// Approval or rejection decision.
     pub decision: IdentityReviewDecision,
-    /// Private reviewer note, never shown to signers or copy receivers.
+    /// Private reviewer note, at most 2000 characters, never shown to signers
+    /// or copy receivers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -147,6 +148,55 @@ pub struct AssignmentCreateOptions {
     pub require_signature_image: Option<bool>,
     /// Automatic email reminder cadence for assignment creation or scheduling.
     pub reminder: Option<ReminderFrequency>,
+    /// Hide the signers from each other.
+    pub hide_signers: Option<bool>,
+    /// Also hide how many signers there are. Needs `hide_signers`.
+    pub hide_signer_count: Option<bool>,
+    field_overrides: Vec<(usize, usize, PlacedFieldOverride)>,
+}
+
+/// Name and required flag one document gives a placed field, in place of its
+/// definition's, which stays as it is.
+///
+/// Not used for `signature`, `initial` or `signatureDate` fields.
+#[derive(Debug, Clone, Default)]
+pub struct PlacedFieldOverride {
+    name: Option<String>,
+    required: Option<bool>,
+}
+
+impl PlacedFieldOverride {
+    /// Name shown to the signer (`field_name`): text without HTML, at most 255 characters.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Whether the signer must fill the field on this document (`field_required`).
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = Some(required);
+        self
+    }
+
+    /// Write the override on a placement of the document at JSON pointer `document`.
+    pub(super) fn apply(
+        &self,
+        payload: &mut serde_json::Value,
+        document: &str,
+        entry: usize,
+        field: usize,
+    ) -> Result<()> {
+        let placed = payload
+            .pointer_mut(&format!("{document}/entries/{entry}/fields/{field}"))
+            .ok_or_else(|| Error::Validation("field override matches no placed field".into()))?;
+        if let Some(name) = &self.name {
+            placed["field_name"] = name.as_str().into();
+        }
+        if let Some(required) = self.required {
+            placed["field_required"] = required.into();
+        }
+        Ok(())
+    }
 }
 
 /// Automatic email reminder cadence for an assignment or envelope.
@@ -249,6 +299,36 @@ impl AssignmentCreateOptions {
         self
     }
 
+    /// Hide the signers from each other: what a signer's code reads, their
+    /// messages and their certified copy name no other signer, approver or copy
+    /// receiver. The sender is still named, and so is anyone the document's own
+    /// text names. The sender, approvers and copy receivers get the whole document. Requires a paid plan and no digital certificate signer.
+    pub fn hide_signers(mut self, hide: bool) -> Self {
+        self.hide_signers = Some(hide);
+        self
+    }
+
+    /// Also hide how many signers there are. The API answers `400` unless
+    /// [`hide_signers`](Self::hide_signers) is on. Hash verification then
+    /// answers null signer counts for everyone.
+    pub fn hide_signer_count(mut self, hide: bool) -> Self {
+        self.hide_signer_count = Some(hide);
+        self
+    }
+
+    /// Rename a placed field, or change whether it is required, on this
+    /// document only. `entry` and `field` are zero-based positions in the
+    /// body's `entries` and in that entry's `fields`.
+    pub fn override_field(
+        mut self,
+        entry: usize,
+        field: usize,
+        placed: PlacedFieldOverride,
+    ) -> Self {
+        self.field_overrides.push((entry, field, placed));
+        self
+    }
+
     /// Set automatic reminders for assignment creation or scheduling.
     pub fn reminder(mut self, reminder: ReminderFrequency) -> Self {
         self.reminder = Some(reminder);
@@ -328,8 +408,9 @@ pub(crate) fn validate_decline_reason(reason: &str) -> Result<()> {
 
 /// `POST /documents/{document_id}/assignments` request body.
 ///
-/// New integrations should use `signers`. The `signer_ids` field is a legacy
-/// alias accepted by the API, not in the published contract.
+/// New integrations should use `signers`. `signer_ids` stands in for it with
+/// [`AssignmentMethod::Virtual`] only: each contact is invited and verified by
+/// e-mail, all at the same step. Scheduled sends refuse it.
 /// A signer using [`VerificationMethod::DigitalCertificate`] requires
 /// [`AssignmentMethod::Virtual`]; collect assignments contain placed fields,
 /// which the certificate flow cannot complete.
@@ -461,8 +542,8 @@ impl CreateAssignmentBody {
         self
     }
 
-    /// Send signer IDs using the legacy `signer_ids` alias, which the API
-    /// accepts but the published contract does not list.
+    /// Send bare contact IDs as `signer_ids` (virtual assignments only). Each
+    /// is invited and verified by e-mail, all at the same step.
     pub fn legacy_signer_ids<I, S>(mut self, signer_ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -547,24 +628,46 @@ pub(super) fn apply_signer_options<'a>(
     capacities: &BTreeMap<String, SignerCapacity>,
     embedded: &[String],
 ) -> Result<()> {
-    let index = |id: &str| {
-        let mut matches = ids.clone().enumerate().filter(|(_, key)| *key == id);
-        match (matches.next(), matches.next()) {
-            (Some((i, _)), None) if !id.trim().is_empty() => Ok(i),
-            _ => Err(Error::Validation(
-                "signer option requires exactly one matching signer or role ID".into(),
-            )),
+    // Several signers can share a template role, so an option reaches every match.
+    let matching = |id: &str| {
+        let found: Vec<_> = ids
+            .clone()
+            .enumerate()
+            .filter_map(|(i, key)| (key == id && !id.trim().is_empty()).then_some(i))
+            .collect();
+        if found.is_empty() {
+            return Err(Error::Validation(
+                "signer option matches no signer or role ID".into(),
+            ));
         }
+        Ok(found)
     };
     for id in embedded {
-        let signer = &mut payload["signers"][index(id)?];
-        validate_embedded(signer["verification_method"].as_str())?;
-        signer["embedded"] = serde_json::json!(true);
+        for i in matching(id)? {
+            let signer = &mut payload["signers"][i];
+            validate_embedded(signer["verification_method"].as_str())?;
+            signer["embedded"] = true.into();
+        }
     }
     for (id, capacity) in capacities {
-        payload["signers"][index(id)?]["sign_as"] = serde_json::to_value(capacity)?;
+        for i in matching(id)? {
+            payload["signers"][i]["sign_as"] = serde_json::to_value(capacity)?;
+        }
     }
     Ok(())
+}
+
+pub(super) fn apply_hidden_signers(
+    payload: &mut serde_json::Value,
+    hide_signers: Option<bool>,
+    hide_signer_count: Option<bool>,
+) {
+    if let Some(hide) = hide_signers {
+        payload["hide_signers"] = hide.into();
+    }
+    if let Some(hide) = hide_signer_count {
+        payload["hide_signer_count"] = hide.into();
+    }
 }
 
 fn apply_assignment_signers(
@@ -575,6 +678,10 @@ fn apply_assignment_signers(
     let signers = body.signers.as_deref().unwrap_or_default();
     if let Some(allow) = options.allow_handoff {
         payload["allow_handoff"] = allow.into();
+    }
+    apply_hidden_signers(payload, options.hide_signers, options.hide_signer_count);
+    for (entry, field, placed) in &options.field_overrides {
+        placed.apply(payload, "", *entry, *field)?;
     }
     if !options.approvers.is_empty() {
         let mut ids = HashSet::new();
@@ -645,20 +752,14 @@ fn apply_assignment_signers(
         if capacities.next().is_some() {
             return Err(Error::Validation("unexpected field capacity".into()));
         }
-        // Estimates need the shared ID so that both entries are priced once.
         let rows = payload["signers"]
             .as_array_mut()
             .ok_or_else(|| Error::Validation("missing signers".into()))?;
-        rows[index]["id"] = serde_json::json!(signer.id);
         let mut other = rows[index].clone();
         other["sign_as"] = second;
         rows.insert(index + 1, other);
     }
     Ok(())
-}
-
-fn has_signers(body: &CreateAssignmentBody) -> bool {
-    body.signers.as_ref().is_some_and(|s| !s.is_empty()) || !body.signer_ids.is_empty()
 }
 
 fn validate_create_assignment(body: &CreateAssignmentBody) -> Result<()> {
@@ -680,7 +781,7 @@ fn validate_create_assignment(body: &CreateAssignmentBody) -> Result<()> {
                 "a collect assignment requires at least one placed field".into(),
             ));
         }
-    } else if !has_signers(body) {
+    } else if body.signers.as_ref().is_none_or(Vec::is_empty) && body.signer_ids.is_empty() {
         return Err(Error::Config(
             "assignment creation requires at least one signer".into(),
         ));
@@ -742,7 +843,8 @@ pub struct AssignmentField {
     pub signer_id: String,
     /// Field definition identifier.
     pub field_id: String,
-    /// Visual placement settings.
+    /// Visual placement settings, required by the API. Set them with
+    /// [`display_settings`](Self::display_settings).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_settings: Option<serde_json::Value>,
 }
@@ -774,12 +876,15 @@ impl AssignmentField {
 /// Body for `POST /documents/{document_id}/assignments/estimate-cost`.
 ///
 /// Kept as an alias for source compatibility. Before sending, the SDK projects
-/// it onto the endpoint's documented pricing fields (`method`, signer methods,
-/// and `entries`). Only contacts signing in two capacities need IDs for pricing.
+/// it onto the endpoint's documented pricing fields (`method`, `entries` and each
+/// signer's `id`, `step` and methods). The API needs an ID when the request has
+/// approvers or a contact signs in two capacities.
 pub type EstimateAssignmentCostBody = CreateAssignmentBody;
 
 #[derive(Serialize)]
 struct EstimateAssignmentSignerPayload<'a> {
+    #[serde(skip_serializing_if = "str::is_empty")]
+    id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     step: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -804,15 +909,18 @@ impl<'a> From<&'a EstimateAssignmentCostBody> for EstimateAssignmentPayload<'a> 
                 .iter()
                 .flatten()
                 .map(|signer| EstimateAssignmentSignerPayload {
+                    id: &signer.id,
                     step: signer.step,
                     verification_method: signer.verification_method.as_ref(),
                     notification_methods: signer.notification_methods.as_ref(),
                 });
-        // Each legacy ID prices as one default Email signer.
+        // Creation reads `signer_ids` only without `signers`; each is a default Email signer.
         let legacy = body
             .signer_ids
             .iter()
-            .map(|_| EstimateAssignmentSignerPayload {
+            .filter(|_| body.signers.as_ref().is_none_or(Vec::is_empty))
+            .map(|id| EstimateAssignmentSignerPayload {
+                id,
                 step: None,
                 verification_method: None,
                 notification_methods: None,
@@ -1037,9 +1145,16 @@ impl<'a> AssignmentsApi<'a> {
     /// # Request payload
     ///
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":false,"require_scroll_to_end":true,"require_signature_image":true,"reminder":"weekly","max_total_credits":1.5}
+    /// {"method":"virtual","signers":[{"id":"signer","embedded":true}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":false,"require_scroll_to_end":true,"require_signature_image":true,"hide_signers":true,"hide_signer_count":true,"reminder":"weekly","max_total_credits":1.5}
     /// ```
     /// Optional header: `Idempotency-Key: unique-assignment-key`.
+    ///
+    /// [`AssignmentCreateOptions::override_field`] adds `field_name` and
+    /// `field_required` to a placed field:
+    ///
+    /// ```json
+    /// {"method":"collect","signers":[{"id":"signer"}],"entries":[{"page_id":"page","fields":[{"signer_id":"signer","field_id":"field","display_settings":{"left":100,"top":100,"width":300,"height":40,"fontSize":18},"field_name":"Job title","field_required":false}]}]}
+    /// ```
     ///
     /// # Response payload
     ///
@@ -1105,7 +1220,7 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// # Request payload
     /// ```json
-    /// {"method":"virtual","signers":[{"id":"signer_1","sign_as":"Party"},{"id":"signer_1","sign_as":"Witness"}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":true}
+    /// {"method":"virtual","signers":[{"id":"signer_1","sign_as":"Party"},{"id":"signer_1","sign_as":"Witness"}],"approvers":[{"id":"reviewer","verification_method":"Email"}],"allow_handoff":true,"hide_signers":true}
     /// ```
     ///
     /// # Response payload
@@ -1156,10 +1271,10 @@ impl<'a> AssignmentsApi<'a> {
     /// No body or query parameters. Use the current participant's ID in the path.
     ///
     /// # Response payload
-    /// Only the envelope is shown. The API leaves the preview field names
-    /// unspecified, so the SDK preserves the entire JSON value in `data`.
+    /// Convert the returned `data` with
+    /// [`SignerReplacementPreview::try_from`](crate::models::SignerReplacementPreview).
     /// ```json
-    /// {"status":200,"message":"","data":{}}
+    /// {"status":200,"message":"","data":{"documents":[{"id":"doc_1","name":"contract.pdf"}],"channels":["Email"],"credits":0}}
     /// ```
     pub async fn replacement_preview(
         &self,
@@ -1182,10 +1297,9 @@ impl<'a> AssignmentsApi<'a> {
     /// {"document_ids":["doc_1"],"signer_id":"signer_2","reason":"New representative","max_total_credits":0}
     /// ```
     /// # Response payload
-    /// HTTP 200 confirms replacement. The SDK returns the server's `data` unchanged.
-    /// Its shape is unspecified. This example shows an empty result.
+    /// HTTP 200 confirms replacement. `data` is an empty list.
     /// ```json
-    /// {"status":200,"message":"","data":null}
+    /// {"status":200,"message":"","data":[]}
     /// ```
     pub async fn replace_signer(
         &self,
@@ -1336,7 +1450,7 @@ impl<'a> AssignmentsApi<'a> {
     /// ```json
     /// { "status": 200, "message": "", "data": {
     ///   "total": 0.45,
-    ///   "breakdown": [ { "code": "NotificationWhatsapp", "name": "WhatsApp", "cost": 0.45 } ],
+    ///   "breakdown": [ { "code": "NotificationWhatsappResend", "name": "Whatsapp Notification Resend", "cost": 0.45 } ],
     ///   "credit_balance": 10, "has_sufficient_credits": true } }
     /// ```
     ///
@@ -1635,8 +1749,8 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// The assignment as the signer reads it: no `signing_urls`, only the
     /// signer's own `items`, and the other parties' contact details and ID
-    /// numbers null. The published schema has no fixed properties, so the SDK
-    /// preserves it as [`serde_json::Value`].
+    /// numbers null. Decode it as [`crate::models::Assignment`]
+    /// when you need typed fields.
     ///
     /// ```json
     /// { "status": 200, "message": "", "data": {
@@ -1785,7 +1899,7 @@ mod tests {
     }
 
     #[test]
-    fn estimate_payload_strips_create_only_fields_and_signer_ids() {
+    fn estimate_payload_strips_create_only_fields() {
         let body = CreateAssignmentBody::new(AssignmentMethod::Virtual, ["signer-id"])
             .message("not part of pricing")
             .expires_at("2026-12-31T23:59:59Z")
@@ -1799,6 +1913,7 @@ mod tests {
             serde_json::json!({
                 "method": "virtual",
                 "signers": [{
+                    "id": "signer-id",
                     "verification_method": "Whatsapp",
                     "notification_methods": ["Whatsapp"]
                 }]
@@ -1938,7 +2053,7 @@ mod tests {
         let json = serde_json::to_value(EstimateAssignmentPayload::from(&body)).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({ "method": "virtual", "signers": [{}, {}] })
+            serde_json::json!({ "method": "virtual", "signers": [{"id": "a"}, {"id": "b"}] })
         );
     }
 

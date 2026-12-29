@@ -112,6 +112,8 @@ pub struct SearchDocumentsRequest {
     search: String,
     awaiting_certification: bool,
     status: Option<String>,
+    method: Option<String>,
+    tags: Vec<String>,
     envelope_id: Option<String>,
     sort: Option<String>,
     page: Option<u32>,
@@ -126,6 +128,8 @@ impl SearchDocumentsRequest {
             search: term.into(),
             awaiting_certification: false,
             status: None,
+            method: None,
+            tags: Vec::new(),
             envelope_id: None,
             sort: None,
             page: None,
@@ -136,6 +140,22 @@ impl SearchDocumentsRequest {
     /// Restrict results to documents in an envelope.
     pub fn envelope_id(mut self, id: impl Into<String>) -> Self {
         self.envelope_id = Some(id.into());
+        self
+    }
+
+    /// Filter by signature method: `virtual` or `collect`.
+    pub fn method<S: Into<String>>(mut self, method: S) -> Self {
+        self.method = Some(method.into());
+        self
+    }
+
+    /// Only documents that have all these tag IDs.
+    pub fn tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.tags = tags.into_iter().map(Into::into).collect();
         self
     }
 
@@ -184,6 +204,12 @@ impl SearchDocumentsRequest {
         if let Some(v) = self.status {
             q.push(("status", v));
         }
+        if let Some(v) = self.method {
+            q.push(("method", v));
+        }
+        if !self.tags.is_empty() {
+            q.push(("tags", self.tags.join(",")));
+        }
         if let Some(v) = self.sort {
             q.push(("sort", v));
         }
@@ -202,6 +228,7 @@ impl SearchDocumentsRequest {
 pub struct UploadDocumentRequest {
     file: FilePart,
     team_id: Option<String>,
+    idempotency_key: Option<String>,
 }
 
 impl UploadDocumentRequest {
@@ -221,6 +248,7 @@ impl UploadDocumentRequest {
         Self {
             file,
             team_id: None,
+            idempotency_key: None,
         }
     }
 
@@ -234,6 +262,15 @@ impl UploadDocumentRequest {
     /// team). Without it, the whole workspace sees the document.
     pub fn team_id<S: Into<String>>(mut self, team_id: S) -> Self {
         self.team_id = Some(team_id.into());
+        self
+    }
+
+    /// Set the `Idempotency-Key` header. Retrying with the same key after a
+    /// lost response returns the document the first request created. Use a new
+    /// key for each document you mean to create. An empty key, or an OAuth
+    /// token without `documents:read`, gives no such protection.
+    pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
         self
     }
 }
@@ -423,6 +460,7 @@ impl<'a> DocumentsApi<'a> {
     ///
     /// Multipart form (`multipart/form-data`) with a binary `file` part and,
     /// when [`UploadDocumentRequest::team_id`] is set, a `team_id` text part.
+    /// [`UploadDocumentRequest::idempotency_key`] adds an `Idempotency-Key` header.
     ///
     /// ```text
     /// Content-Disposition: form-data; name="file"; filename="example.pdf"
@@ -459,6 +497,7 @@ impl<'a> DocumentsApi<'a> {
             form = form.text("team_id", team_id);
         }
         let req = self.http.request(Method::POST, &path)?.multipart(form);
+        let req = super::with_idempotency_key(req, upload.idempotency_key.as_deref());
         self.http.send_data(req).await
     }
 
@@ -652,8 +691,8 @@ impl<'a> DocumentsApi<'a> {
     ///
     /// `PUT /documents/{documentId}/cancel`. Accepts a document in
     /// `pending_signature` or `pending_identity_review`; it moves to
-    /// `rejected_by_user`, its signers and owner are notified, the cancellation
-    /// is recorded, and the document, files and history remain.
+    /// `rejected_by_user`, its owner, the signers already invited, its copy
+    /// receivers and its watchers are notified, the cancellation is recorded, and the document, files and history remain.
     /// [`delete`](Self::delete) runs this same cancel before deleting. A
     /// document every signer has signed answers `409` with code
     /// `DocumentClosed`; a document of an envelope that still has an open
@@ -773,13 +812,13 @@ impl<'a> DocumentsApi<'a> {
         self.http.send_download(req).await
     }
 
-    /// Download the preview thumbnail (PNG or JPEG bytes).
+    /// Download the preview thumbnail (JPEG bytes).
     ///
     /// `GET /documents/{document_id}/thumbnail`.
     ///
     /// # Response
     ///
-    /// The response body is the raw image bytes (`image/png` or `image/jpeg`),
+    /// The response body is the raw image bytes (`image/jpeg`),
     /// not a JSON envelope. The returned tuple carries the bytes and the
     /// response `Content-Type` header.
     ///

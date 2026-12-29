@@ -151,6 +151,42 @@ impl<'a> TeamsApi<'a> {
     /// }}
     /// ```
     pub async fn create(&self, body: &TeamBody) -> Result<Team> {
+        self.create_inner(body, None).await
+    }
+
+    /// Create a team with an idempotency key.
+    ///
+    /// `POST /accounts/{account_id}/teams`.
+    ///
+    /// Retrying with the same `Idempotency-Key` after a lost response returns
+    /// what the first request created and creates nothing, whatever the body
+    /// says. Use a new key for each team you mean to create. While the first
+    /// request is still running the API answers `409 IdempotencyKeyInUse`. An
+    /// empty key, or an OAuth token without the resource's `read` scope, gives
+    /// no such protection.
+    ///
+    /// # Request payload
+    ///
+    /// Header: `Idempotency-Key: unique-team-key`.
+    ///
+    /// ```json
+    /// {"name":"Legal","visibility":"team"}
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// {"status":200,"message":"","data":{"id":"team_1","name":"Legal","visibility":"team","member_ids":[],"created_at":"2026-12-01T12:00:00Z","updated_at":"2026-12-01T12:00:00Z"}}
+    /// ```
+    pub async fn create_with_idempotency_key(
+        &self,
+        body: &TeamBody,
+        idempotency_key: &str,
+    ) -> Result<Team> {
+        self.create_inner(body, Some(idempotency_key)).await
+    }
+
+    async fn create_inner(&self, body: &TeamBody, key: Option<&str>) -> Result<Team> {
         if body.name.as_deref().is_none_or(str::is_empty) {
             return Err(Error::Config("team creation requires a name".into()));
         }
@@ -158,6 +194,7 @@ impl<'a> TeamsApi<'a> {
             .http
             .request(Method::POST, &self.path(&["teams"])?)?
             .json(body);
+        let req = super::with_idempotency_key(req, key);
         self.http.send_envelope(req).await
     }
 

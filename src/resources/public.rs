@@ -135,34 +135,12 @@ impl<'a> PublicApi<'a> {
     /// # Response payload
     ///
     /// ```json
-    /// {
-    ///   "status": 200,
-    ///   "message": "",
-    ///   "data": {
-    ///     "resource": "document",
-    ///     "id": "103b03b95d7951922360a1626727",
-    ///     "account_id": "acc_1234567890abcdef12345678",
-    ///     "template_id": null,
-    ///     "name": "test.pdf",
-    ///     "status": "metadata_ready",
-    ///     "artifacts": { "original": "https://files.example.invalid/original.pdf" },
-    ///     "is_closed": false,
-    ///     "signing_url": "https://sign.example.invalid/103b03b95d7951922360a1626727",
-    ///     "verification_code": null,
-    ///     "verification_url": null,
-    ///     "decline_reason": null,
-    ///     "declined_by": null,
-    ///     "tags": [],
-    ///     "assignment": null,
-    ///     "pages": [],
-    ///     "created_at": "2026-08-20T12:00:00Z",
-    ///     "updated_at": "2026-08-20T12:01:00Z"
-    ///   }
-    /// }
+    /// { "status": 200, "message": "", "data": {
+    ///   "resource": "document", "id": "103b03b95d7951922360a1626727",
+    ///   "name": "contract.pdf", "page_count": "3", "created_by": "Maria Silva" } }
     /// ```
     ///
-    /// The API may instead return the reduced legacy fields
-    /// `page_count` and `created_by`; [`PublicDocument`] accepts both shapes.
+    /// The other [`PublicDocument`] fields are filled only when returned.
     pub async fn document<S: AsRef<str>>(&self, document_id: S) -> Result<PublicDocument> {
         let path = self
             .http
@@ -200,7 +178,7 @@ impl<'a> PublicApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "document": { "resource": "document", "id": "103b03b95d7951922360a1626727", "name": "contract.pdf", "page_count": 2, "created_by": "Maria Silva" },
+    ///     "document": { "resource": "document", "id": "103b03b95d7951922360a1626727", "name": "contract.pdf", "page_count": "2", "created_by": "Maria Silva" },
     ///     "channel": "email",
     ///     "recipient": "user@example.invalid"
     ///   }
@@ -234,7 +212,7 @@ impl<'a> PublicApi<'a> {
     ///   "status": 200,
     ///   "message": "",
     ///   "data": {
-    ///     "document": { "resource": "document", "id": "103b03b95d7951922360a1626727", "name": "contract.pdf", "page_count": 2, "created_by": "Maria Silva" },
+    ///     "document": { "resource": "document", "id": "103b03b95d7951922360a1626727", "name": "contract.pdf", "page_count": "2", "created_by": "Maria Silva" },
     ///     "channel": "email",
     ///     "recipient": "user@example.invalid"
     ///   }

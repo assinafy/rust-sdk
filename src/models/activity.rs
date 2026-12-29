@@ -3,15 +3,30 @@
 use serde::{Deserialize, Serialize};
 
 /// Origin metadata captured with an activity entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ActivityOrigin {
     /// Originating IP.
     #[serde(default)]
     pub ip: Option<String>,
+    /// Where the address is, when known: `city`, `region`, `region_code`,
+    /// `postal_code`, `country`, `continent`, `latitude`, `longitude`,
+    /// `timezone` and `metro_code`, any of which may be missing.
+    #[serde(default)]
+    pub location: Option<serde_json::Value>,
     /// User-Agent string from the originating request.
     #[serde(default, rename = "user-agent", alias = "user_agent")]
     pub user_agent: Option<String>,
+}
+
+impl std::fmt::Debug for ActivityOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActivityOrigin")
+            .field("ip", &self.ip)
+            .field("location", &self.location.as_ref().map(|_| "**redacted**"))
+            .field("user_agent", &self.user_agent)
+            .finish()
+    }
 }
 
 /// One entry from `GET /documents/{id}/activities`.

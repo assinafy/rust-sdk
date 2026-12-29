@@ -124,6 +124,39 @@ impl CreateAccountBody {
     }
 }
 
+/// Workspace brand colors, as six hex digits without `#`.
+///
+/// A color left out is not sent. `None` sends `null`, which clears it.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AccountColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary_color: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secondary_color: Option<Option<String>>,
+}
+
+impl AccountColors {
+    /// Set the primary color, or clear it with `None`.
+    pub fn primary(mut self, color: Option<&str>) -> Self {
+        self.primary_color = Some(color.map(Into::into));
+        self
+    }
+
+    /// Set the secondary color, or clear it with `None`.
+    pub fn secondary(mut self, color: Option<&str>) -> Self {
+        self.secondary_color = Some(color.map(Into::into));
+        self
+    }
+}
+
+#[derive(Serialize)]
+struct AccountPayload<'a, B> {
+    #[serde(flatten)]
+    body: &'a B,
+    #[serde(flatten)]
+    colors: &'a AccountColors,
+}
+
 /// Body for `PUT /accounts/{account_id}` (update account). Omitted fields are
 /// left unchanged server-side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -158,11 +191,11 @@ impl UpdateAccountBody {
 /// Multipart body for uploading an account logo (`POST /accounts/{id}/logo`).
 ///
 /// The part's MIME type follows the file name's extension (`.png`, `.jpg`,
-/// `.jpeg`) and defaults to `image/png`.
+/// `.jpeg`, `.webp`) and defaults to `image/png`.
 pub struct UploadLogoRequest(FilePart);
 
 impl UploadLogoRequest {
-    /// Construct from in-memory image bytes (PNG or JPEG).
+    /// Construct from in-memory image bytes (PNG, JPEG or WebP).
     pub fn from_bytes<S: Into<String>>(filename: S, bytes: impl Into<Bytes>) -> Self {
         Self(FilePart::new(filename.into(), bytes.into(), IMAGE_TYPES))
     }
@@ -245,7 +278,50 @@ impl<'a> AccountsApi<'a> {
     /// } }
     /// ```
     pub async fn create(&self, body: &CreateAccountBody) -> Result<Account> {
-        let req = self.http.request(Method::POST, "accounts")?.json(body);
+        self.create_with_options(body, &AccountColors::default(), None)
+            .await
+    }
+
+    /// Create a workspace account with brand colors and an optional
+    /// idempotency key.
+    ///
+    /// `POST /accounts`.
+    ///
+    /// Retrying with the same `Idempotency-Key` after a lost response returns
+    /// what the first request created and creates nothing, whatever the body
+    /// says. Use a new key for each workspace you mean to create. While the first
+    /// request is still running the API answers `409 IdempotencyKeyInUse`. An
+    /// empty key, or an OAuth token without the resource's `read` scope, gives
+    /// no such protection.
+    ///
+    /// # Request payload
+    ///
+    /// Optional header: `Idempotency-Key: unique-workspace-key`.
+    ///
+    /// ```json
+    /// { "name": "Example Workspace", "primary_color": "ff8800", "secondary_color": "00aa55" }
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// { "status": 200, "message": "", "data": {
+    ///   "resource": "account", "id": "102d25a4a1b2c3d4e5f60718", "name": "Example Workspace",
+    ///   "primary_color": "ff8800", "secondary_color": "00aa55",
+    ///   "notification_sender_type": "User", "roles": ["owner"], "is_delete_allowed": true,
+    ///   "created_at": "2026-05-12T18:05:11Z" } }
+    /// ```
+    pub async fn create_with_options(
+        &self,
+        body: &CreateAccountBody,
+        colors: &AccountColors,
+        idempotency_key: Option<&str>,
+    ) -> Result<Account> {
+        let req = self
+            .http
+            .request(Method::POST, "accounts")?
+            .json(&AccountPayload { body, colors });
+        let req = super::with_idempotency_key(req, idempotency_key);
         self.http.send_envelope(req).await
     }
 }
@@ -311,8 +387,40 @@ impl<'a> AccountApi<'a> {
     ///   "created_at": "2026-05-12T18:05:11Z" } }
     /// ```
     pub async fn update(&self, body: &UpdateAccountBody) -> Result<Account> {
+        self.update_with_colors(body, &AccountColors::default())
+            .await
+    }
+
+    /// Update this account's profile and brand colors.
+    ///
+    /// `PUT /accounts/{account_id}`. Pass [`UpdateAccountBody::new()`] to
+    /// change only the colors.
+    ///
+    /// # Request payload
+    ///
+    /// ```json
+    /// { "primary_color": "ff8800", "secondary_color": null }
+    /// ```
+    ///
+    /// # Response payload
+    ///
+    /// ```json
+    /// { "status": 200, "message": "", "data": {
+    ///   "resource": "account", "id": "102d25a4a1b2c3d4e5f60718", "name": "Example Workspace",
+    ///   "primary_color": "ff8800", "secondary_color": null,
+    ///   "notification_sender_type": "User",
+    ///   "created_at": "2026-05-12T18:05:11Z" } }
+    /// ```
+    pub async fn update_with_colors(
+        &self,
+        body: &UpdateAccountBody,
+        colors: &AccountColors,
+    ) -> Result<Account> {
         let path = self.http.path(&["accounts", self.account_id.as_str()])?;
-        let req = self.http.request(Method::PUT, &path)?.json(body);
+        let req = self
+            .http
+            .request(Method::PUT, &path)?
+            .json(&AccountPayload { body, colors });
         self.http.send_envelope(req).await
     }
 
@@ -352,6 +460,8 @@ impl<'a> AccountApi<'a> {
     /// `DELETE /accounts/{account_id}`. By default this fails with `400` when
     /// the workspace still has an active paid subscription. Read its blockers
     /// with `err.api().and_then(|api| api.data["restrictions"].as_array())`.
+    /// Each has a `code` such as `ActivePaidSubscription` or
+    /// `PendingDocuments`, a `message` and the affected `account_ids`.
     /// Use [`delete_forcing`](Self::delete_forcing) to cancel any active
     /// subscription and delete immediately. Deletion cancels the workspace's
     /// pending documents, including documents in envelopes.
