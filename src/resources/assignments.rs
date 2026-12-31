@@ -79,7 +79,8 @@ pub struct CreateAssignmentSigner {
     /// Override verification method for this signer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_method: Option<VerificationMethod>,
-    /// One notification channel matching the verification method. Omit
+    /// One notification channel. `Email` and `Whatsapp` verification take the
+    /// same channel; certificate and biometric verification take either. Omit
     /// or send an empty array to infer the channel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification_methods: Option<Vec<NotificationMethod>>,
@@ -1189,7 +1190,7 @@ impl<'a> AssignmentsApi<'a> {
     /// {
     ///   "method": "virtual",
     ///   "signers": [
-    ///     { "verification_method": "Whatsapp", "notification_methods": ["Whatsapp"] }
+    ///     { "id": "103033c9cd9426bbbb78eccd2c79", "verification_method": "Whatsapp", "notification_methods": ["Whatsapp"] }
     ///   ]
     /// }
     /// ```
@@ -1407,6 +1408,11 @@ impl<'a> AssignmentsApi<'a> {
     ///
     /// `PUT /documents/{document_id}/assignments/{assignment_id}/signers/{signer_id}/resend`.
     ///
+    /// Answers `400` when the signer has nothing to sign now, when their
+    /// identity check was declined or abandoned (create a new assignment), or
+    /// when they were reminded less than 2 minutes ago or 10 times in 24
+    /// hours. A `503` counts as a reminder: do not repeat it immediately.
+    ///
     /// # Request payload
     ///
     /// No request body. Resource identifiers are supplied in the route.
@@ -1483,6 +1489,9 @@ impl<'a> AssignmentsApi<'a> {
     /// List WhatsApp notifications for an assignment.
     ///
     /// `GET /documents/{document_id}/assignments/{assignment_id}/whatsapp-notifications`.
+    ///
+    /// A message body can contain the signer's verification code and a button
+    /// URL can contain their credential. Never log either.
     ///
     /// # Request payload
     ///

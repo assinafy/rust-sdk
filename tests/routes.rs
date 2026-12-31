@@ -7,13 +7,14 @@ use assinafy::models::{
 use assinafy::resources::{
     AccountColors, AssignmentCreateOptions, ChoiceFieldOptions, CreateAccountBody,
     CreateAssignmentBody, CreateDocumentFromTemplateBody, CreateEnvelopeBody, CreateFieldBody,
-    CreateSignerBody, CreateTagBody, EnvelopeDocumentBody, EnvelopeSignerConfig,
-    ListDocumentsRequest, SearchDocumentsRequest, SignMultipleDocumentsBody, TeamBody,
-    TemplateDocumentOptions, TemplateDocumentSigner, UpdateAccountBody, UpdateEnvelopeBody,
-    UpdateFieldBody, UploadDocumentRequest, ValidateFieldEntry, VerifyCodeBody,
+    CreateSignerBody, CreateTagBody, DocumentStatsQuery, EnvelopeDocumentBody,
+    EnvelopeSignerConfig, ListDocumentsRequest, SearchDocumentsRequest, SignMultipleDocumentsBody,
+    TeamBody, TemplateDocumentOptions, TemplateDocumentSigner, UpdateAccountBody,
+    UpdateEnvelopeBody, UpdateFieldBody, UpdateTagBody, UploadDocumentRequest, ValidateFieldEntry,
+    VerifyCodeBody,
 };
 use assinafy::{Auth, Client, Error};
-use common::{Request, mock, mock_response, validation_client};
+use common::{Request, mock, mock_http, mock_response, validation_client};
 use serde_json::{Value, json};
 
 fn api_key(client: &Client) -> Client {
@@ -1407,4 +1408,159 @@ fn origin_location_and_current_signer_role_are_kept() {
         current(json!({"id":"signer","allow_handoff":true})).allow_handoff,
         Some(true)
     );
+}
+
+/// Runs one workspace call against the mock and checks its method, path and query.
+macro_rules! route {
+    ($data:expr, $method:literal, $path:literal, $query:expr, |$client:ident| $call:expr) => {{
+        let (client, server) = mock($data);
+        let $client = api_key(&client);
+        $call.await.unwrap();
+        let request = server.join().unwrap();
+        check(&request, $method, $path);
+        assert_eq!(request.url.query().unwrap_or_default(), $query);
+        request.body
+    }};
+}
+
+#[tokio::test]
+async fn account_reads_and_logo_deletion_use_their_routes() {
+    let account = json!({"id":"account","name":"Example Workspace"});
+    route!(json!([account]), "GET", "/v1/accounts", "", |c| c
+        .accounts_api()
+        .list());
+    route!(account.clone(), "GET", "/v1/accounts/account", "", |c| c
+        .account("account")
+        .get());
+    route!(
+        json!([{"period":"2026-12"}]),
+        "GET",
+        "/v1/accounts/account/stats",
+        "granularity=daily&month=2026-12",
+        |c| c
+            .account("account")
+            .stats(&DocumentStatsQuery::daily("2026-12").unwrap())
+    );
+    route!(json!([]), "DELETE", "/v1/accounts/account/logo", "", |c| c
+        .account("account")
+        .delete_logo());
+}
+
+#[tokio::test]
+async fn signer_reads_and_deletion_use_their_routes() {
+    let contact = json!({"id":"signer","full_name":"Maria Silva"});
+    route!(
+        json!([contact]),
+        "GET",
+        "/v1/accounts/account/signers",
+        "page=2&per-page=50&search=Maria",
+        |c| c
+            .signers("account")
+            .list()
+            .page(2)
+            .per_page(50)
+            .search("Maria")
+            .send()
+    );
+    route!(
+        contact.clone(),
+        "GET",
+        "/v1/accounts/account/signers/signer",
+        "",
+        |c| c.signers("account").get("signer")
+    );
+    route!(
+        json!([]),
+        "DELETE",
+        "/v1/accounts/account/signers/signer",
+        "",
+        |c| c.signers("account").delete("signer")
+    );
+}
+
+#[tokio::test]
+async fn field_reads_validation_and_deletion_use_their_routes() {
+    let field = json!({"id":"field","type":"text","name":"Job title"});
+    route!(
+        json!([field]),
+        "GET",
+        "/v1/accounts/account/fields",
+        "include_inactive=true&include_standard=true",
+        |c| c
+            .fields("account")
+            .list()
+            .include_inactive(true)
+            .include_standard(true)
+            .send()
+    );
+    route!(
+        field.clone(),
+        "GET",
+        "/v1/accounts/account/fields/field",
+        "",
+        |c| c.fields("account").get("field")
+    );
+    let body = route!(
+        json!({"type":"text","success":true,"error_message":""}),
+        "POST",
+        "/v1/accounts/account/fields/field/validate",
+        "",
+        |c| c.fields("account").validate("field", json!("Analyst"))
+    );
+    assert_eq!(body, json!({"value":"Analyst"}));
+    route!(
+        json!([]),
+        "DELETE",
+        "/v1/accounts/account/fields/field",
+        "",
+        |c| c.fields("account").delete("field")
+    );
+    route!(
+        json!([{"type":"text","name":"Text"}]),
+        "GET",
+        "/v1/field-types",
+        "",
+        |c| c.fields("account").list_types()
+    );
+}
+
+#[tokio::test]
+async fn tag_update_and_document_tags_use_their_routes() {
+    let tag = json!({"id":"tag","name":"Contracts","color":null});
+    let body = route!(
+        tag.clone(),
+        "PUT",
+        "/v1/accounts/account/tags/tag",
+        "",
+        |c| c
+            .tags("account")
+            .update("tag", &UpdateTagBody::new().name("Contracts").clear_color())
+    );
+    assert_eq!(body, json!({"name":"Contracts","color":null}));
+    route!(
+        json!([tag]),
+        "GET",
+        "/v1/accounts/account/documents/document/tags",
+        "",
+        |c| c.tags("account").list_for_document("document")
+    );
+}
+
+#[tokio::test]
+async fn verification_reports_a_code_that_no_longer_counts() {
+    let (client, server) = mock_http(
+        "409 Conflict",
+        "application/json",
+        "",
+        json!({"status":409,"message":"The signing request changed.","data":null})
+            .to_string()
+            .into_bytes(),
+    );
+    let error = signer(&client)
+        .signer_self()
+        .verify(&VerifyCodeBody::new("123456"))
+        .await
+        .unwrap_err();
+    check_signer(&server.join().unwrap(), "POST", "/v1/verify");
+    assert_eq!(error.status(), Some(409));
 }

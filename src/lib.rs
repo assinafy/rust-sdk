@@ -4,8 +4,9 @@
 //! electronic-signature API (`https://api.assinafy.com.br/v1`).
 //!
 //! The SDK is organised around a single [`Client`] that exposes a resource
-//! module per API surface — accounts, signers, documents, envelopes, embedded
-//! signing, assignments, templates, contracts, tags, fields, webhooks, activities and OAuth.
+//! module per API surface — accounts, users, teams, signers, documents, envelopes,
+//! assignments, scheduled sends, signer actions, embedded signing, templates,
+//! contracts, tags, fields, webhooks, activities, public documents and OAuth.
 //! Every call is `async`, returns a strongly-typed [`Result`], and
 //! unwraps the API's `{ status, message, data }` response envelope. OAuth
 //! metadata and token responses use flat objects.

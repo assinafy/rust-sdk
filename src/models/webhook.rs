@@ -104,7 +104,8 @@ pub struct WebhookDispatch {
     /// Delivery endpoint URL.
     #[serde(default)]
     pub endpoint: Option<String>,
-    /// Payload sent to the endpoint.
+    /// Event sent to the endpoint, with dates as ISO 8601 text. `None` unless
+    /// the caller owns the workspace.
     #[serde(default)]
     pub payload: Option<serde_json::Value>,
     /// Whether delivery succeeded.
@@ -120,7 +121,8 @@ pub struct WebhookDispatch {
     /// Whether this was a scheduled delivery, probe, or manual retry.
     #[serde(default)]
     pub kind: Option<WebhookDispatchKind>,
-    /// Whether another automatic attempt follows this one.
+    /// Whether another automatic attempt follows this one. It can stay `true`
+    /// on the last entry when an attempt could not be prepared for sending.
     #[serde(default)]
     pub will_retry: bool,
     /// HTTP status returned by the endpoint, when available.
@@ -130,10 +132,12 @@ pub struct WebhookDispatch {
     /// entries or when no request was sent.
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    /// Response body returned by the endpoint, when available.
+    /// First 2,000 bytes of the endpoint's response body, for workspace owners.
+    /// A longer body ends in `... (truncated)`.
     #[serde(default)]
     pub response_body: Option<String>,
-    /// Delivery error, when available.
+    /// Delivery error, when available. For a workspace owner it can quote the
+    /// endpoint's response.
     #[serde(default)]
     pub error: Option<String>,
     /// Creation timestamp.

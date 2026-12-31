@@ -66,13 +66,16 @@ pub struct CreateFieldBody {
     pub name: String,
     /// Optional validation regular expression. Must be a delimited regex
     /// literal (leading/trailing `/`, e.g. `"/^.{2,}$/"`). A bare pattern such
-    /// as `"^.{2,}$"` is rejected with `400 Bad Request`.
+    /// as `"^.{2,}$"` is rejected with `400 Bad Request`. Only `text`,
+    /// `personName` and `companyName` values are checked against it, up to
+    /// 10,000 characters each.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub regex: Option<String>,
-    /// Whether this field is required.
+    /// Whether this field is required. The API uses `true` when omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_required: Option<bool>,
-    /// Whether to offer this field for new placements.
+    /// Whether to offer this field for new placements. The API uses `true`
+    /// when omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_active: Option<bool>,
 }
@@ -206,7 +209,7 @@ impl UpdateFieldBody {
 /// ```json
 /// {
 ///   "field_id": "102d25a48bf5816b9029b0ca6043",
-///   "value": "400.676.228-36"
+///   "value": "123.456.789-09"
 /// }
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -629,7 +632,7 @@ impl<'a> FieldsApi<'a> {
     ///
     /// ```json
     /// {
-    ///   "value": "400.676.228-36"
+    ///   "value": "123.456.789-09"
     /// }
     /// ```
     ///
@@ -675,7 +678,7 @@ impl<'a> FieldsApi<'a> {
     /// [
     ///   {
     ///     "field_id": "102d25a48bf5816b9029b0ca6043",
-    ///     "value": "400.676.228-36"
+    ///     "value": "123.456.789-09"
     ///   },
     ///   {
     ///     "field_id": "102d25a48c0e2d4e79477d673896",

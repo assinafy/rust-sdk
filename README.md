@@ -13,7 +13,7 @@ Suporta Rust 1.86+ e edition 2024. Rust não possui canal LTS; o CI testa o MSRV
 
 ```toml
 [dependencies]
-assinafy = "3.20"
+assinafy = "3.21"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -138,7 +138,7 @@ A criação por template aceita IDs existentes ou contatos inline com `TemplateD
 
 `contracts(account)` cobre listar, ler/atualizar, família relacionada, renovar e encerrar. Campos anuláveis diferenciam omitido/valor/JSON `null`; envie o último `updated_at` para concorrência otimista. Valores do contrato devem ser finitos; use `clear_value()` para enviar null. Configure ao menos um campo na atualização. Nunca repita writes automaticamente; o acesso depende das permissões e da disponibilidade da assinatura da conta.
 
-Para webhooks assinados, crie endpoint com `signing_enabled(true)`, criptografe o `secret` retornado uma única vez e verifique o corpo **bruto** antes de parsear com `verify_webhook_signature`. Rejeite IDs de webhook repetidos no armazenamento da aplicação. Apps OAuth não podem ler um segredo existente, mas podem rotacioná-lo com `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` mantém a chave anterior por 24 horas; armazene a nova chave antes de trocar a verificação.
+Para webhooks assinados, crie endpoint com `signing_enabled(true)`, criptografe o `secret` retornado uma única vez e verifique o corpo **bruto** antes de parsear com `verify_webhook_signature`. Armazene os IDs de webhook processados, ignore os repetidos e mesmo assim responda com `2xx`. Apps OAuth não podem ler um segredo existente, mas podem rotacioná-lo com `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` mantém a chave anterior por 24 horas; armazene a nova chave antes de trocar a verificação.
 
 ## Envelopes, assinatura incorporada e notificações
 

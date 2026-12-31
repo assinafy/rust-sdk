@@ -4,6 +4,28 @@ All notable changes to the `assinafy` crate are documented here. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [3.21.0] - 2026-12-31
+
+### Added
+
+- `AssignmentItemField` exposes `is_read_only`, `is_visible` and `regex`, so
+  signers can tell which placed fields to leave out when signing.
+- `AssignmentItemSigner` exposes the signer's language and terms acceptance, and
+  `EmbedOrigin` its resource discriminator.
+
+### Changed
+
+- `exchange_session` refuses a parent origin over 255 characters before sending,
+  keeping the single-use token.
+- Webhook guidance: skip a repeated `webhook-id` and still answer it with a
+  `2xx`. Other statuses count toward pausing the endpoint.
+
+### Fixed
+
+- `Debug` on `WhatsAppNotification` no longer prints the message, which can hold
+  a verification code, or the phone number. `Activity` omits its payload and
+  origin.
+
 ## [3.20.0] - 2026-12-29
 
 ### Added

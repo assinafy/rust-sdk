@@ -288,8 +288,10 @@ impl<'a> ListWebhookDispatchesRequest<'a> {
     ///
     /// # Response payload
     ///
-    /// A paginated list of dispatches; each item's `payload` mirrors the JSON
-    /// that was POSTed to the endpoint.
+    /// A paginated list of dispatches. Only workspace owners receive `payload`
+    /// and `response_body`. Dates inside `payload` are ISO 8601 text here and
+    /// Unix seconds in the delivery itself, so it does not decode as a
+    /// [`WebhookEvent`](crate::models::WebhookEvent).
     ///
     /// ```json
     /// {
@@ -869,7 +871,8 @@ impl<'a> WebhooksApi<'a> {
     /// `POST /accounts/{account_id}/webhooks/endpoints/{endpoint_id}/test`.
     /// The delivery is signed and sent like any other, to this endpoint only,
     /// even while it is inactive or paused; it neither lifts a pause nor
-    /// counts toward one. Limited to ten tests per user every ten minutes
+    /// counts toward one. The endpoint has 10 seconds to answer. Limited to
+    /// ten tests per user every ten minutes
     /// (`429` beyond that). Requires the `webhooks:write` OAuth scope.
     ///
     /// # Request payload
@@ -971,6 +974,8 @@ impl<'a> WebhooksApi<'a> {
     /// Retry one webhook dispatch.
     ///
     /// `POST /accounts/{account_id}/webhooks/{dispatch_id}/retry`.
+    /// The delivery keeps the event's `webhook-id`, so a receiver that skips
+    /// processed IDs ignores it. A `webhook_test` entry answers `400`.
     ///
     /// # Request payload
     ///
@@ -1038,8 +1043,9 @@ pub const WEBHOOK_TIMESTAMP_TOLERANCE: Duration = Duration::from_secs(300);
 /// [`Error::Validation`]. The comparison is constant-time.
 ///
 /// This function is stateless and does not detect a duplicate delivery within
-/// the timestamp window. Persist accepted `webhook-id` values and reject a
-/// repeated ID before applying the event's side effects.
+/// the timestamp window. Persist processed `webhook-id` values, skip a repeated
+/// ID and still answer it with a `2xx`: retries reuse the ID, and other
+/// statuses count toward pausing the endpoint.
 ///
 /// # Request payload
 ///

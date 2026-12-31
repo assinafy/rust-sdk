@@ -350,6 +350,12 @@ pub struct AssignmentItemSigner {
     /// WhatsApp phone number, when included.
     #[serde(default)]
     pub whatsapp_phone_number: Option<String>,
+    /// Whether the signer accepted the terms, when included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_accepted_terms: Option<bool>,
+    /// Language the signer chose, when included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// Field summary embedded in an [`AssignmentItem`].
@@ -373,6 +379,16 @@ pub struct AssignmentItemField {
     /// Whether a value is mandatory. A required checkbox must be checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_required: Option<bool>,
+    /// Whether the server fills the value, as for a signature date. Leave
+    /// these items out when signing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_read_only: Option<bool>,
+    /// Pattern checked against text, person name and company name values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regex: Option<String>,
+    /// Whether the field is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_visible: Option<bool>,
 }
 
 /// A single item within an assignment (signature placeholder, field, etc.).
@@ -621,7 +637,10 @@ impl<V> SignDocumentItem<V> {
 }
 
 /// WhatsApp message metadata returned for assignment notifications.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// `Debug` redacts the header, body and phone number: the body can carry the
+/// signer's verification code.
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WhatsAppNotification {
     /// Sent timestamp.
@@ -629,7 +648,7 @@ pub struct WhatsAppNotification {
     /// Message header, empty when the message has none.
     #[serde(default)]
     pub header: String,
-    /// Message body.
+    /// Message body. May contain a verification code; do not log it.
     pub body: String,
     /// Buttons shown in the message.
     #[serde(default)]
@@ -638,6 +657,19 @@ pub struct WhatsAppNotification {
     pub phone_number: String,
     /// Signer identifier.
     pub signer_id: String,
+}
+
+impl fmt::Debug for WhatsAppNotification {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WhatsAppNotification")
+            .field("sent_at", &self.sent_at)
+            .field("header", &"**redacted**")
+            .field("body", &"**redacted**")
+            .field("buttons", &self.buttons)
+            .field("phone_number", &"**redacted**")
+            .field("signer_id", &self.signer_id)
+            .finish()
+    }
 }
 
 /// Button embedded in a WhatsApp notification.
@@ -688,6 +720,45 @@ mod tests {
                 .unwrap()
                 .contains("secret-sentinel")
         );
+    }
+
+    #[test]
+    fn whatsapp_notification_debug_redacts_the_verification_code() {
+        let message: WhatsAppNotification = serde_json::from_value(serde_json::json!({
+            "sent_at": "2026-11-24T12:00:00Z", "header": "header-sentinel",
+            "body": "Your code is 123456", "phone_number": "+5511999990001",
+            "signer_id": "signer-id"
+        }))
+        .unwrap();
+        let debug = format!("{message:?}");
+        for private in ["header-sentinel", "123456", "+5511999990001"] {
+            assert!(!debug.contains(private), "{private}");
+        }
+        assert!(debug.contains("signer-id"));
+        assert_eq!(message.body, "Your code is 123456");
+    }
+
+    #[test]
+    fn assignment_item_keeps_field_and_signer_details() {
+        let field: AssignmentItemField = serde_json::from_value(serde_json::json!({
+            "id": "field-id", "type": "signatureDate", "is_read_only": true,
+            "is_visible": true, "regex": null
+        }))
+        .unwrap();
+        assert_eq!(field.is_visible, Some(true));
+        assert_eq!(field.is_read_only, Some(true));
+        assert_eq!(field.regex, None);
+        let field: AssignmentItemField =
+            serde_json::from_value(serde_json::json!({"id": "field-id", "regex": "/^.{2,}$/"}))
+                .unwrap();
+        assert_eq!(field.is_read_only, None);
+        assert_eq!(field.regex.as_deref(), Some("/^.{2,}$/"));
+        let signer: AssignmentItemSigner = serde_json::from_value(serde_json::json!({
+            "id": "signer-id", "has_accepted_terms": true, "language": "en"
+        }))
+        .unwrap();
+        assert_eq!(signer.has_accepted_terms, Some(true));
+        assert_eq!(signer.language.as_deref(), Some("en"));
     }
 
     #[test]

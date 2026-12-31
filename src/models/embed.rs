@@ -10,6 +10,9 @@ use super::VerificationMethod;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct EmbedOrigin {
+    /// Resource discriminator, sent when an origin is created or updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     /// Origin entry identifier.
     pub id: String,
     /// Exact scheme, host and optional non-default port.

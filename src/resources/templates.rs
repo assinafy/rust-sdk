@@ -218,7 +218,8 @@ pub struct TemplateDocumentSigner {
     /// Verification method override. `DigitalCertificate` is refused when the
     /// template has placed signer fields, because certificate signers sign
     /// only virtual assignments; the signer must be alone in its signing step
-    /// and have a CPF or CNPJ in `government_id`.
+    /// and have a CPF or CNPJ in `government_id`. A CPF requires that person's
+    /// certificate and a CNPJ that company's e-CNPJ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_method: Option<crate::models::VerificationMethod>,
     /// Notification method overrides.
@@ -308,7 +309,8 @@ impl TemplateDocumentSigner {
     /// Set the verification method. `DigitalCertificate` is refused when the
     /// template has placed signer fields (certificate signers sign only
     /// virtual assignments); the signer must be alone in its signing step and
-    /// have a CPF or CNPJ in `government_id`.
+    /// have a CPF or CNPJ in `government_id`. A CPF requires that person's
+    /// certificate and a CNPJ that company's e-CNPJ.
     pub fn verification_method(mut self, method: crate::models::VerificationMethod) -> Self {
         self.verification_method = Some(method);
         self
@@ -527,9 +529,8 @@ pub struct CreateDocumentFromTemplateBody {
     /// Editor-filled field values.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub editor_fields: Vec<EditorField>,
-    /// Tag names to attach to the generated document. Names that do not exist
-    /// yet are auto-created; the template's default-document-tags are always
-    /// applied and merged on top.
+    /// Up to 1,000 tag names to attach to the generated document, added to the
+    /// template's default document tags. Missing names are created.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tags: Vec<String>,
 }

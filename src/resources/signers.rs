@@ -381,6 +381,11 @@ impl<'a> SignersApi<'a> {
     ///
     /// `PUT /accounts/{account_id}/signers/{signer_id}`.
     ///
+    /// Answers `400` when the contact was verified on an active document. The
+    /// message `Error create or update signer. Please try again.` means another
+    /// save of the same contact was running or the signer verified the old one
+    /// meanwhile: read the signer again before repeating the update.
+    ///
     /// # Request payload
     ///
     /// ```json

@@ -25,7 +25,8 @@ struct DetachTagResult {
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CreateTagBody {
-    /// Tag name (1–64 chars, trimmed; case-insensitively unique).
+    /// Tag name (1–64 characters, trimmed). Unique whatever its case and
+    /// accents: `Locação` and `locacao` are the same name.
     pub name: String,
     /// 6-character hex color (with or without leading `#`), or `null`.
     #[serde(
@@ -373,6 +374,9 @@ impl<'a> TagsApi<'a> {
     ///
     /// `DELETE /accounts/{account_id}/tags/{tag_id}`.
     ///
+    /// A tag in use answers `409` with the code `TagInUse`; delete it with
+    /// [`delete_with_force`](Self::delete_with_force).
+    ///
     /// # Request payload
     ///
     /// No request body. Resource identifiers are supplied in the route.
@@ -472,8 +476,9 @@ impl<'a> TagsApi<'a> {
     ///
     /// `POST /accounts/{account_id}/documents/{document_id}/tags`.
     ///
-    /// Each entry is resolved by **name** using a case-insensitive match against
-    /// the account's tags. A missing name creates a tag. Passing an identifier
+    /// Takes up to 1,000 names. Each is matched against the account's tags
+    /// ignoring case and accents. A missing name creates a tag. A `409` means
+    /// another request is still changing these tags: try again. Passing an identifier
     /// instead creates a tag whose name is that identifier.
     /// [`TagsApi::remove_from_document`] is the only one of these four
     /// document-tag operations that takes a real tag id.

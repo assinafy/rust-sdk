@@ -57,7 +57,8 @@ impl EmbedOriginBody {
 /// Optional parent-page context supplied by the hosted embed page.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExchangeEmbedSessionBody {
-    /// Origin of the page hosting the iframe.
+    /// Origin of the page hosting the iframe, up to 255 characters. Kept for
+    /// audit only; the API does not verify it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_origin: Option<String>,
 }
@@ -73,7 +74,8 @@ impl ExchangeEmbedSessionBody {
 /// Workspace origin configuration and short-lived embedded signing sessions.
 ///
 /// Origin management is unavailable to OAuth applications. Session creation
-/// requires an embedded signer and an eligible workspace plan. Exchange is
+/// requires an embedded signer, an eligible workspace plan and the credential
+/// of a workspace owner or organizer. Exchange is
 /// for Assinafy's hosted embed page; integrations normally only mint a URL.
 #[derive(Debug)]
 pub struct EmbeddedSigningApi<'a> {
@@ -111,7 +113,7 @@ impl<'a> EmbeddedSigningApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"origin_1","origin":"https://app.example.invalid","created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"account_embed_origin","id":"origin_1","origin":"https://app.example.invalid","created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn create_origin(
         &self,
@@ -132,7 +134,7 @@ impl<'a> EmbeddedSigningApi<'a> {
     /// ```
     /// # Response payload
     /// ```json
-    /// {"status":200,"message":"","data":{"id":"origin_1","origin":"https://new.example.invalid","created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"account_embed_origin","id":"origin_1","origin":"https://new.example.invalid","created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn update_origin(
         &self,
@@ -170,9 +172,11 @@ impl<'a> EmbeddedSigningApi<'a> {
     /// Mint a signing iframe URL: `POST /documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/embed-sessions`.
     ///
     /// Open it within five minutes; opening spends the token. Mint a fresh
-    /// session each time the page opens. At most thirty sessions per signer
-    /// per hour are allowed. Never log the returned URL. Tokens issued to an
-    /// OAuth application cannot mint embed sessions.
+    /// session each time the page opens. Only a workspace owner or organizer
+    /// can mint one (`403` otherwise), and tokens issued to an OAuth
+    /// application cannot. Each signer of an assignment gets 30 sessions per
+    /// hour; past that, a `429` says how long to wait in `Retry-After`. Never
+    /// log the returned URL.
     ///
     /// # Request payload
     /// No body or query parameters.
@@ -205,7 +209,8 @@ impl<'a> EmbeddedSigningApi<'a> {
     /// Integrations normally load the minted URL instead. This public call
     /// uses only its token, never this client's configured credential, and
     /// never retries or follows redirects. A `409` also consumes the token;
-    /// expired, unknown or already-used tokens return `410`.
+    /// expired, unknown or already-used tokens return `410`. A parent origin
+    /// over 255 characters is refused before sending.
     ///
     /// # Request payload
     /// Optional JSON body; pass `None` to send no body.
@@ -221,6 +226,14 @@ impl<'a> EmbeddedSigningApi<'a> {
         token: &str,
         body: Option<&ExchangeEmbedSessionBody>,
     ) -> Result<EmbedSessionExchange> {
+        if body
+            .and_then(|b| b.parent_origin.as_ref())
+            .is_some_and(|origin| origin.chars().count() > 255)
+        {
+            return Err(Error::Validation(
+                "parent_origin takes at most 255 characters".into(),
+            ));
+        }
         let path = self.http.path(&["embed", "sessions", token, "exchange"])?;
         let mut req = self.http.request_single_send_public(Method::POST, &path)?;
         if let Some(body) = body {
@@ -258,5 +271,18 @@ mod tests {
         ] {
             assert!(EmbedOriginBody::new(origin).validate().is_err(), "{origin}");
         }
+    }
+
+    #[tokio::test]
+    async fn exchange_refuses_a_parent_origin_over_the_limit() {
+        let client = crate::Client::from_api_key("placeholder-api-key").unwrap();
+        let body = ExchangeEmbedSessionBody::default().parent_origin("a".repeat(256));
+        assert!(matches!(
+            client
+                .embedded_signing()
+                .exchange_session("token", Some(&body))
+                .await,
+            Err(Error::Validation(_))
+        ));
     }
 }

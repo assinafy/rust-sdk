@@ -706,6 +706,10 @@ impl<'a> SignerSelfApi<'a> {
     ///
     /// `POST /verify`.
     ///
+    /// A `409` means the signer was replaced or their contact changed, so the
+    /// code no longer counts: do not send it again. After too many wrong codes
+    /// every attempt answers `429` for 15 minutes, the right code included.
+    ///
     /// # Request payload
     ///
     /// [`crate::Auth::AccessCode`] supplies the signer access code as the

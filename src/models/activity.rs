@@ -30,7 +30,9 @@ impl std::fmt::Debug for ActivityOrigin {
 }
 
 /// One entry from `GET /documents/{id}/activities`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// `Debug` omits the message, payload and origin, which can identify people.
+#[derive(Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Activity {
     /// Activity identifier.
@@ -48,4 +50,14 @@ pub struct Activity {
     pub origin: Option<ActivityOrigin>,
     /// ISO-8601 timestamp.
     pub created_at: String,
+}
+
+impl std::fmt::Debug for Activity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Activity")
+            .field("id", &self.id)
+            .field("event", &self.event)
+            .field("created_at", &self.created_at)
+            .finish_non_exhaustive()
+    }
 }

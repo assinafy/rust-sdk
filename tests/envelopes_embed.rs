@@ -319,7 +319,7 @@ async fn envelope_reads_lifecycle_downloads_and_document_mutations_use_exact_rou
 
 #[tokio::test]
 async fn embed_origin_crud_and_session_creation_use_workspace_credentials() {
-    let origin = json!({"id":"origin","origin":"https://app.example.invalid","created_at":"2026-11-04T12:00:00Z"});
+    let origin = json!({"resource":"account_embed_origin","id":"origin","origin":"https://app.example.invalid","created_at":"2026-11-04T12:00:00Z"});
     let (client, server) = mock(json!([origin.clone()]));
     assert_eq!(
         client
@@ -337,7 +337,7 @@ async fn embed_origin_crud_and_session_creation_use_workspace_credentials() {
     );
 
     let (client, server) = mock(origin.clone());
-    client
+    let created = client
         .embedded_signing()
         .create_origin(
             "account",
@@ -345,6 +345,7 @@ async fn embed_origin_crud_and_session_creation_use_workspace_credentials() {
         )
         .await
         .unwrap();
+    assert_eq!(created.resource.as_deref(), Some("account_embed_origin"));
     let request = server.join().unwrap();
     assert_request(&request, "POST", "/v1/accounts/account/embed-origins");
     assert_eq!(

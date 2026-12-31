@@ -13,7 +13,7 @@ Rust 1.86+ and edition 2024 are supported. Rust has no LTS channel; CI tests the
 
 ```toml
 [dependencies]
-assinafy = "3.20"
+assinafy = "3.21"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 ```
 
@@ -138,7 +138,7 @@ Template document creation accepts existing signer IDs or inline `TemplateDocume
 
 `contracts(account)` covers list, get/update, related family, renew, and terminate. Nullable update fields distinguish omitted/value/JSON `null`; pass the last `updated_at` for optimistic concurrency. Contract values must be finite; use `clear_value()` to send null. Set at least one field on an update. Never retry writes automatically; access depends on workspace permissions and subscription availability.
 
-For signed webhooks, create an endpoint with `signing_enabled(true)`, encrypt the one-time returned `secret`, and verify the **raw** body before parsing with `verify_webhook_signature`. Reject replayed webhook IDs in application storage. OAuth apps cannot read an existing secret, but can rotate it with `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` retains the previous key for 24 hours; store the new key before switching verification.
+For signed webhooks, create an endpoint with `signing_enabled(true)`, encrypt the one-time returned `secret`, and verify the **raw** body before parsing with `verify_webhook_signature`. Store processed webhook IDs, skip repeated ones and still answer them with a `2xx`. OAuth apps cannot read an existing secret, but can rotate it with `webhooks:write`. `rotate_endpoint_secret_with_overlap(id, true)` retains the previous key for 24 hours; store the new key before switching verification.
 
 ## Envelopes, embedded signing, and notifications
 

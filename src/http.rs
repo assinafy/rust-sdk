@@ -365,17 +365,18 @@ impl HttpClient {
             self.validate_target(&destination)?;
             // A caller's transport may add default credentials or cookies.
             // A different origin must use a clean SDK-owned transport.
-            let transport =
-                if authenticate_same_origin_redirects && same_origin(&target, &self.base) {
-                    &self.inner
-                } else {
-                    self.single_send_transport()?
-                };
+            let authenticated =
+                authenticate_same_origin_redirects && same_origin(&target, &self.base);
+            let transport = if authenticated {
+                &self.inner
+            } else {
+                self.single_send_transport()?
+            };
             let mut redirect = transport
                 .get(target.clone())
                 .header(ACCEPT, "application/octet-stream")
                 .header(reqwest::header::USER_AGENT, self.user_agent.as_str());
-            if authenticate_same_origin_redirects && same_origin(&target, &self.base) {
+            if authenticated {
                 redirect = self.auth.apply(redirect);
             }
             res = redirect.send().await?;

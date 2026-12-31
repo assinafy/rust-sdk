@@ -91,7 +91,7 @@ impl Error {
     }
 
     /// Returns the API's machine-readable refusal code, such as
-    /// `PlanRestricted`, `ContractChanged` or `CreditCeilingExceeded`.
+    /// `PlanRestricted`, `InsufficientScope` or `CreditCeilingExceeded`.
     pub fn code(&self) -> Option<&str> {
         self.api().and_then(ApiError::code)
     }
@@ -144,8 +144,11 @@ pub struct ApiError {
     /// Space-separated scopes an OAuth token lacks, parsed from a
     /// `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`
     /// challenge. Retrying cannot succeed: run the authorization flow again
-    /// requesting these scopes too. A `403` without it means another
-    /// workspace, the user's own role, or an area OAuth tokens never reach.
+    /// requesting these scopes too. Some actions check a scope without this
+    /// challenge: [`code`](Self::code) is then `InsufficientScope` and the
+    /// message names the scope. A `403` has other causes too, such as another
+    /// workspace, the user's own role, a plan limit, or an area OAuth tokens
+    /// never reach.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insufficient_scope: Option<String>,
 }

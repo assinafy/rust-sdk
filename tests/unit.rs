@@ -976,11 +976,15 @@ fn webhook_delivery_models_cover_attempts_and_the_signed_event_body() {
         "created_at": 1790000000,
         "subject": {"type": "User", "id": "user-id"},
         "object": {"type": "Document", "id": "document-id","signing_url":"sentinel-private"},
+        "origin": {"ip": null, "user-agent": null, "location": {"city": "Curitiba"}},
         "account_id": "acc_1234567890abcdef12345678"
     }))
     .unwrap();
     assert_eq!(event.created_at, 1790000000);
     assert_eq!(event.object["id"], "document-id");
+    let origin = event.origin.as_ref().unwrap();
+    assert!(origin.ip.is_none() && origin.user_agent.is_none());
+    assert_eq!(origin.location.as_ref().unwrap()["city"], "Curitiba");
     assert!(!format!("{event:?}").contains("sentinel-private"));
 }
 

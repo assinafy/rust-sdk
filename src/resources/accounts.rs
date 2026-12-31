@@ -191,7 +191,8 @@ impl UpdateAccountBody {
 /// Multipart body for uploading an account logo (`POST /accounts/{id}/logo`).
 ///
 /// The part's MIME type follows the file name's extension (`.png`, `.jpg`,
-/// `.jpeg`, `.webp`) and defaults to `image/png`.
+/// `.jpeg`, `.webp`) and defaults to `image/png`. The upload form takes up to
+/// 25 MB.
 pub struct UploadLogoRequest(FilePart);
 
 impl UploadLogoRequest {
@@ -537,7 +538,8 @@ impl<'a> AccountApi<'a> {
     /// `GET /accounts/{account_id}/stats`. Monthly queries return the last 12
     /// months, most recent first. Daily queries return every day in the
     /// requested month. The API zero-fills both series. OAuth access tokens
-    /// require the `account:read` scope.
+    /// require the `account:read` scope. In a workspace with teams, a member who
+    /// does not see every team receives `403`.
     ///
     /// # Request payload
     ///
@@ -666,7 +668,8 @@ impl<'a> AccountApi<'a> {
 
     /// Delete the account logo image.
     ///
-    /// `DELETE /accounts/{account_id}/logo`.
+    /// `DELETE /accounts/{account_id}/logo`. After a `500` the logo is still
+    /// there; try again later.
     ///
     /// # Request payload
     ///
@@ -807,7 +810,8 @@ impl AccountApi<'_> {
     /// plan can list these until erasure starts. OAuth applications receive 403.
     ///
     /// # Request payload
-    /// Optional query parameters. The first page is 1 and the default size is 20.
+    /// Optional query parameters. The first page is 1; the size is 20 by default
+    /// and at most 100.
     /// ```json
     /// {"page":1,"per-page":20}
     /// ```

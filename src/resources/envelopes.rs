@@ -793,7 +793,7 @@ impl<'a> EnvelopesApi<'a> {
 
     /// Cancel eligible documents: `PUT /accounts/{accountId}/envelopes/{envelopeId}/cancel`.
     ///
-    /// Notifies the owner, signers and copy receivers. Closed documents and
+    /// Notifies the owner, signers, copy receivers and watchers. Closed documents and
     /// documents whose certification is queued or running remain unchanged.
     /// Safe to repeat; the response reports what this call changed.
     ///
@@ -844,6 +844,9 @@ impl<'a> EnvelopesApi<'a> {
     /// Remind a signer: `PUT /accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/resend`.
     ///
     /// Sends one envelope reminder; paid notification channels are charged.
+    /// Answers `409` on a closed envelope, and `400` when the signer has nothing
+    /// left to sign, when their identity check was declined or abandoned, or
+    /// when they were reminded less than 2 minutes ago or 10 times in 24 hours.
     ///
     /// # Request payload
     /// No body or query parameters.
@@ -868,6 +871,8 @@ impl<'a> EnvelopesApi<'a> {
     ///
     /// Only existing envelope signers may join it. Its digital-certificate
     /// signatures are charged; selected signers receive an updated invitation.
+    /// An envelope holds up to 20 documents, and 60 over its life counting
+    /// those removed. A closed envelope answers `409`.
     ///
     /// # Request payload
     /// ```json
@@ -899,7 +904,7 @@ impl<'a> EnvelopesApi<'a> {
     /// # Response payload
     /// The updated envelope, as [`add_document`](Self::add_document) returns it.
     /// ```json
-    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","name":"One.pdf","status":"pending_signature"},{"id":"document_2","name":"Two.pdf","status":"pending_signature"}],"counts":{"pending_signature":2},"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
+    /// {"status":200,"message":"","data":{"resource":"envelope","id":"envelope_1","name":"Contract","team_id":null,"message":null,"documents":[{"id":"document_1","position":1,"name":"One.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_1/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]},{"id":"document_2","position":2,"name":"Two.pdf","status":"pending_signature","artifacts":{"original":"https://api.example.invalid/v1/documents/document_2/download/original"},"signers":[{"id":"signer_1","full_name":"Maria Silva","email":"user@example.invalid","whatsapp_phone_number":null,"completed":false,"signed_at":null}]}],"counts":{"pending_signature":2},"signing_urls":[],"created_at":"2026-11-04T12:00:00Z"}}
     /// ```
     pub async fn add_document_with_overrides(
         &self,

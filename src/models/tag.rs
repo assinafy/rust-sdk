@@ -11,7 +11,7 @@ pub struct Tag {
     pub resource: Option<String>,
     /// Tag identifier.
     pub id: String,
-    /// Display name. Unique per workspace (case-insensitive).
+    /// Display name. Unique per workspace, ignoring case and accents.
     pub name: String,
     /// 6-character hex color without `#`, e.g. `"ff8800"`. `None` when no color
     /// is set.
